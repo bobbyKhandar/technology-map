@@ -5,7 +5,10 @@ const branchFamilies = new Map([
   ["data-storage", "data"], ["quality-delivery", "devops"],
   ["frontend", "frontend"], ["backend", "backend"], ["data", "data"], ["devops", "devops"],
 ]);
+const branchGuideColors = { frontend: "#788cc4", backend: "#9b83c1", data: "#64a590", devops: "#b49063" };
 const nodeButtons = new Map();
+const visibleChildren = new Map();
+const visibleFamilies = new Map();
 const collapsedBranches = new Set();
 const viewport = $("viewport");
 const surface = $("surface");
@@ -16,6 +19,8 @@ let view = { x: 0, y: 0, scale: 1 };
 let frame = 0;
 let nodePositions = new Map();
 let displayedTopics = [];
+let treeLayout = false;
+let dependencyOverlay;
 let preferredLevels;
 let graph;
 let overview;
@@ -43,7 +48,8 @@ function topicLink(topic, className, label = topic.name) {
   return link;
 }
 
-const topicFamily = (id) => branchFamilies.get(id) ?? branchFamilies.get(graph.breadcrumbs[1]?.id);
+const topicFamily = (id) => visibleFamilies.get(id) ?? branchFamilies.get(id) ?? branchFamilies.get(graph.breadcrumbs[1]?.id);
+const showDependencies = () => dependencyOverlay ?? !treeLayout;
 
 function topicIcon(topic) {
   const name = topic.id === root ? "map"
@@ -133,37 +139,36 @@ function drawNavigation() {
   }
 }
 
-function layout(buttons, width, viewportHeight) {
+function compactLayout(buttons) {
   const small = [
     [], [[50, 67]], [[25, 70], [75, 70]], [[25, 25], [75, 25], [50, 77]],
     [[24, 25], [76, 25], [24, 76], [76, 76]],
   ];
-  const [focus, ...children] = buttons;
-  const count = children.length;
-  if (count < small.length && children.every((button) => button.dataset.depth === "1")) {
-    return { points: [[50, count === 1 || count === 2 ? 39 : 51], ...small[count]], height: viewportHeight };
-  }
-  const columns = Math.max(2, Math.floor(width / 212));
-  const levels = new Map();
-  for (const button of children) {
-    const heights = levels.get(button.dataset.depth) ?? [];
-    heights.push(button.offsetHeight);
-    levels.set(button.dataset.depth, heights);
-  }
-  const focusHeight = focus.offsetHeight;
-  const points = [[50, 40 + focusHeight / 2]];
-  let top = 40 + focusHeight + 48;
-  for (const heights of levels.values()) {
-    for (let offset = 0; offset < heights.length; offset += columns) {
-      const row = heights.slice(offset, offset + columns);
-      const rowHeight = Math.max(...row);
-      row.forEach((_, index) => points.push([(index + .5) * 100 / row.length, top + rowHeight / 2]));
-      top += rowHeight + 26;
-    }
-    top += 24;
-  }
-  const height = Math.max(viewportHeight, top + 14);
-  return { points: points.map(([x, y]) => [x, y / height * 100]), height };
+  const count = buttons.length - 1;
+  const points = [[50, count === 1 || count === 2 ? 39 : 51], ...small[count]];
+  buttons.forEach((button, index) => {
+    const [x, y] = points[index];
+    button.style.setProperty("--x", x + "%");
+    button.style.setProperty("--y", y + "%");
+  });
+}
+
+function layoutTree(buttons, width) {
+  const gutter = width < 520 ? 16 : 32;
+  const depths = buttons.map((button) => Number(button.dataset.depth));
+  const deepest = depths.reduce((maximum, depth) => Math.max(maximum, depth), 1);
+  const indent = Math.max(10, Math.min(width < 520 ? 22 : 32, (width - 2 * gutter - 164) / deepest));
+  surface.style.setProperty("--view-width", width + "px");
+  surface.style.setProperty("--tree-gutter", gutter + "px");
+  buttons.forEach((button, index) => button.style.setProperty("--x", (gutter + depths[index] * indent) + "px"));
+  const heights = buttons.map((button) => button.offsetHeight);
+  let top = 24;
+  buttons.forEach((button, index) => {
+    if (depths[index] === 1) top += 12;
+    button.style.setProperty("--y", (top + heights[index] / 2) + "px");
+    top += heights[index] + 9;
+  });
+  return top + 20;
 }
 
 function makeNode(topic, central = false) {
@@ -172,7 +177,7 @@ function makeNode(topic, central = false) {
   const family = topicFamily(topic.id);
   if (family) button.dataset.family = family;
   button.dataset.focusKey = topic.id;
-  button.dataset.depth = topic.depth ?? 1;
+  button.dataset.depth = central ? 0 : topic.depth ?? 1;
   button.append(topicIcon(topic), element("span", "", topic.name));
   button.addEventListener("click", () => selectTopic(topic, true));
   nodeButtons.set(topic.id, button);
@@ -189,11 +194,33 @@ function updateSelection() {
 
 function drawGraph() {
   const openParents = new Set([graph.focus.id]);
-  displayedTopics = [...graph.children, ...graph.descendants].filter((topic) => {
-    if (!openParents.has(topic.parentId)) return false;
+  visibleChildren.clear();
+  visibleFamilies.clear();
+  const useTree = graph.children.length > 4 || graph.descendants.length > 0;
+  if (nodeButtons.size && useTree !== treeLayout) resetView();
+  treeLayout = useTree;
+  viewport.classList.toggle("is-tree", treeLayout);
+  $("dependency-toggle").setAttribute("aria-pressed", String(showDependencies()));
+  for (const topic of [...graph.children, ...graph.descendants]) {
+    if (!openParents.has(topic.parentId)) continue;
     if (!collapsedBranches.has(topic.id)) openParents.add(topic.id);
-    return true;
-  });
+    const siblings = visibleChildren.get(topic.parentId) ?? [];
+    siblings.push(topic);
+    visibleChildren.set(topic.parentId, siblings);
+    if (treeLayout) {
+      const family = visibleFamilies.get(topic.parentId) ?? branchFamilies.get(topic.parentId)
+        ?? branchFamilies.get(graph.breadcrumbs[1]?.id) ?? branchFamilies.get(topic.id);
+      if (family) visibleFamilies.set(topic.id, family);
+    }
+  }
+  displayedTopics = [];
+  const pending = [...(visibleChildren.get(graph.focus.id) ?? [])].reverse();
+  while (pending.length) {
+    const topic = pending.pop();
+    displayedTopics.push(topic);
+    const children = visibleChildren.get(topic.id) ?? [];
+    for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
+  }
   nodeButtons.clear();
   const center = makeNode(graph.focus, true);
   const children = displayedTopics.map((topic) => makeNode(topic));
@@ -205,21 +232,43 @@ function measureGraph() {
   const height = viewport.clientHeight;
   const buttons = [...nodeButtons.values()];
   if (buttons.length && height) {
-    const placement = layout(buttons, width, height);
-    surface.style.height = placement.height + "px";
-    buttons.forEach((button, index) => {
-      const [x, y] = placement.points[index];
-      button.style.setProperty("--x", x + "%");
-      button.style.setProperty("--y", y + "%");
-    });
+    const contentHeight = treeLayout ? layoutTree(buttons, width) : height;
+    if (!treeLayout) compactLayout(buttons);
+    surface.style.height = Math.max(height, contentHeight) + "px";
   }
   nodePositions = new Map(Array.from(nodeButtons, ([id, item]) => [id, {
-    x: item.offsetLeft, y: item.offsetTop, width: item.offsetWidth, height: item.offsetHeight,
+    x: item.offsetLeft + (treeLayout ? item.offsetWidth / 2 : 0), left: item.offsetLeft,
+    y: item.offsetTop, width: item.offsetWidth, height: item.offsetHeight,
   }]));
   const ratio = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
   queueFrame();
+}
+
+function drawBranchGuides(ctx) {
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const [id, children] of visibleChildren) {
+    const parent = nodePositions.get(id);
+    const firstChild = nodePositions.get(children[0].id);
+    const lastChild = nodePositions.get(children.at(-1).id);
+    const gap = firstChild.left - parent.left;
+    const spine = parent.left + gap * .38;
+    const corner = Math.min(5, gap * .27);
+    ctx.strokeStyle = branchGuideColors[topicFamily(id)] ?? "#aaa9c2";
+    ctx.lineWidth = selectedId === id ? 2 : 1.35;
+    ctx.beginPath();
+    ctx.moveTo(spine, parent.y + parent.height / 2 + 2);
+    ctx.lineTo(spine, lastChild.y - corner);
+    for (const child of children) {
+      const position = nodePositions.get(child.id);
+      ctx.moveTo(spine, position.y - corner);
+      ctx.quadraticCurveTo(spine, position.y, spine + corner, position.y);
+      ctx.lineTo(position.left - 2, position.y);
+    }
+    ctx.stroke();
+  }
 }
 
 function drawConnections() {
@@ -276,11 +325,17 @@ function drawConnections() {
     }
   }
 
-  for (const topic of displayedTopics) {
-    const parent = nodePositions.get(topic.parentId);
-    const child = nodePositions.get(topic.id);
-    if (parent && child) connect(parent, child, false, selectedId === topic.id);
+  if (treeLayout) {
+    ctx.setLineDash([]);
+    drawBranchGuides(ctx);
+  } else {
+    for (const topic of displayedTopics) {
+      const parent = nodePositions.get(topic.parentId);
+      const child = nodePositions.get(topic.id);
+      if (parent && child) connect(parent, child, false, selectedId === topic.id);
+    }
   }
+  if (!showDependencies()) return;
   for (const edge of graph.visibleDependencies) {
     const from = nodePositions.get(edge.sourceId);
     const to = nodePositions.get(edge.targetId);
@@ -657,6 +712,11 @@ window.addEventListener("focus", () => {
   if (graph && document.visibilityState === "visible") load(urlFocus(), { quiet: true });
 });
 $("refresh").addEventListener("click", () => load(urlFocus(), { quiet: true }));
+$("dependency-toggle").addEventListener("click", (event) => {
+  dependencyOverlay = !showDependencies();
+  event.currentTarget.setAttribute("aria-pressed", String(dependencyOverlay));
+  queueFrame();
+});
 $("branch-levels").addEventListener("change", (event) => {
   const input = event.currentTarget;
   const levels = input.valueAsNumber;

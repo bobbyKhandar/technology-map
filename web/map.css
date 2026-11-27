@@ -148,6 +148,12 @@ button:disabled { cursor: default; opacity: .45; }
 }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: .875rem; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend-toggle {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; min-height: 34px;
+  border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: var(--paper); font-size: .875rem;
+}
+.legend-toggle[aria-pressed="true"] { background: #f6efe6; color: #613c15; border-color: #dec4a4; }
+.legend-toggle:hover { border-color: #a47e50; }
 .legend-line { width: 18px; border-top: 2px solid #85839e; }
 .legend-line.dependency { border-color: #957042; border-top-style: dashed; }
 .branch-levels { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .875rem; }
@@ -269,7 +275,7 @@ button:disabled { cursor: default; opacity: .45; }
   .pointing-hint { display: none; }
   .touch-hint { display: inline; }
   .zoom button { min-width: 44px; min-height: 44px; }
-  #zoom-reset, #hide-branch, .branch-levels input { min-height: 44px; }
+  #zoom-reset, #hide-branch, .branch-levels input, .legend-toggle { min-height: 44px; }
 }
 @media (max-width: 410px) {
   .workspace { padding-inline: 12px; }
@@ -298,6 +304,19 @@ button:disabled { cursor: default; opacity: .45; }
     clip: rect(0, 0, 0, 0); white-space: nowrap;
   }
 }
+.graph-viewport.is-tree { background-color: #fafafd; background-image: radial-gradient(circle, #dadbe9 .7px, transparent 1px); }
+.is-tree .node {
+  transform: translateY(-50%);
+  width: clamp(164px, calc(var(--view-width) - var(--x) - var(--tree-gutter)), 322px);
+  min-height: 46px; justify-content: flex-start; text-align: left;
+  padding: 7px 11px; gap: 8px;
+}
+.is-tree .node > span:last-child { text-wrap: wrap; }
+.is-tree .node[data-depth="1"]:not(.is-selected) {
+  background: color-mix(in srgb, var(--topic-soft, var(--default-topic-soft)), white 47%);
+  border-color: color-mix(in srgb, var(--topic-color, var(--default-topic)) 36%, white);
+}
+.is-tree .node.central { min-height: 58px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }

@@ -78,7 +78,7 @@
           <div class="graph-toolbar">
             <div class="legend" aria-label="Graph legend">
               <span><i class="legend-line" aria-hidden="true"></i> Branch</span>
-              <span><i class="legend-line dependency" aria-hidden="true"></i> Dependency</span>
+              <button type="button" id="dependency-toggle" class="legend-toggle" aria-pressed="true"><i class="legend-line dependency" aria-hidden="true"></i> Dependencies</button>
             </div>
             <label class="branch-levels" for="branch-levels">
               Levels <input id="branch-levels" type="number" min="1" step="1" value="1" required inputmode="numeric" aria-label="Levels to explore">
