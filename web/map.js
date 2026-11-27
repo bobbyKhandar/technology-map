@@ -1,3 +1,5 @@
+import { createCircleIndex, detailLabelsAppearAt, labelsAppearAt, placeBubble, updateCaption } from "./map-layout.js";
+
 const $ = (id) => document.getElementById(id);
 const root = "software-engineering";
 const branchFamilies = new Map([
@@ -13,6 +15,8 @@ const collapsedBranches = new Set();
 const viewport = $("viewport");
 const surface = $("surface");
 const canvas = $("connections");
+const graphPanel = $("graph");
+const fullscreenButton = $("fullscreen-graph");
 const compactMinZoom = .35;
 const maxZoom = 4;
 let view = { x: 0, y: 0, scale: 1 };
@@ -21,7 +25,13 @@ let nodePositions = new Map();
 let displayedTopics = [];
 let expandedNetwork = false;
 let dependencyOverlay;
-let preferredLevels;
+let preferredLevels = -1;
+let measuredWidth = 0;
+let measuredHeight = 0;
+let captionScale;
+let fallbackFullscreen = false;
+let fullscreenPending = false;
+const outsideGraph = [];
 let graph;
 let overview;
 let selectedId;
@@ -42,7 +52,6 @@ function element(tag, className, label) {
 
 const topicHref = (id) => id === root ? "/" : "/?focus=" + encodeURIComponent(id);
 const urlFocus = () => new URL(location.href).searchParams.get("focus") ?? root;
-const levelsFor = (id) => preferredLevels ?? (id === root ? 1 : 2);
 
 function topicLink(topic, className, label = topic.name) {
   const link = element("a", className, label);
@@ -143,49 +152,11 @@ function drawNavigation() {
   }
 }
 
-function distributeNetwork(points) {
-  const nodes = [...points.values()];
-  const cellSize = 96;
-  const rounds = nodes.length > 800 ? 18 : 42;
-  for (let round = 0; round < rounds; round++) {
-    const cells = new Map();
-    nodes.forEach((node, index) => {
-      const key = Math.floor(node.x / cellSize) + "/" + Math.floor(node.y / cellSize);
-      const bin = cells.get(key) ?? [];
-      bin.push(index);
-      cells.set(key, bin);
-    });
-    nodes.forEach((node, index) => {
-      const column = Math.floor(node.x / cellSize);
-      const row = Math.floor(node.y / cellSize);
-      for (let cy = row - 1; cy <= row + 1; cy++) {
-        for (let cx = column - 1; cx <= column + 1; cx++) {
-          for (const otherIndex of cells.get(cx + "/" + cy) ?? []) {
-            if (otherIndex <= index) continue;
-            const other = nodes[otherIndex];
-            if (node.fixed && other.fixed) continue;
-            const dx = node.x - other.x || .01;
-            const dy = node.y - other.y;
-            const distance = Math.hypot(dx / 84, dy / 52);
-            if (distance >= 1) continue;
-            const force = (1 - distance) * .48 / distance;
-            if (!node.fixed) {
-              node.x += dx * force;
-              node.y += dy * force;
-            }
-            if (!other.fixed) {
-              other.x -= dx * force;
-              other.y -= dy * force;
-            }
-          }
-        }
-      }
-    });
-  }
-}
-
 function networkLayout(width, height) {
-  const center = { x: width / 2, y: height / 2, fixed: true };
+  const clearance = 47;
+  const index = createCircleIndex(clearance * 2);
+  const center = { x: width / 2, y: height / 2 };
+  index.insert(center.x, center.y, clearance);
   const points = new Map([[graph.focus.id, center]]);
   const main = visibleChildren.get(graph.focus.id) ?? [];
   const compass = {
@@ -196,34 +167,32 @@ function networkLayout(width, height) {
   };
   main.forEach((topic, index) => {
     const angle = compass[main.length]?.[index] ?? -Math.PI / 2 + index * Math.PI * 2 / main.length;
-    const minimumRadius = main.length > 4 ? main.length * 42 / (Math.PI * 2) : 0;
-    const rx = Math.max(minimumRadius, Math.min(width * .39, 276));
-    const ry = Math.max(minimumRadius, Math.min(height * .34, 216));
-    points.set(topic.id, {
-      x: center.x + Math.cos(angle) * rx,
-      y: center.y + Math.sin(angle) * ry,
-      angle,
-      fixed: main.length <= 4,
-    });
+    const minimumRadius = main.length > 4 ? main.length * clearance / Math.PI : 0;
+    const rx = Math.max(minimumRadius, Math.min(width * .42, 318));
+    const ry = Math.max(minimumRadius, Math.min(height * .37, 246));
+    points.set(topic.id, placeBubble(index,
+      center.x + Math.cos(angle) * rx,
+      center.y + Math.sin(angle) * ry,
+      angle, clearance,
+    ));
   });
   for (const topic of displayedTopics) {
     const parent = points.get(topic.id);
     const children = visibleChildren.get(topic.id) ?? [];
-    const spread = Math.min(2.7, .65 + children.length * .37);
-    const distance = Math.min(155, 94 + children.length * 8);
-    children.forEach((child, index) => {
-      const bend = children.length === 1 ? (topic.depth % 2 ? .19 : -.19) : 0;
-      const fraction = children.length === 1 ? .5 : index / (children.length - 1);
+    const spread = Math.min(2.75, .9 + children.length * .35);
+    const distance = Math.min(260, 140 + children.length * 12);
+    children.forEach((child, indexInBranch) => {
+      const bend = children.length === 1 ? ((topic.depth ?? 1) % 2 ? .23 : -.23) : 0;
+      const fraction = children.length === 1 ? .5 : indexInBranch / (children.length - 1);
       const angle = parent.angle + (fraction - .5) * spread + bend;
-      const gap = distance + (index % 2) * 16;
-      points.set(child.id, {
-        x: parent.x + Math.cos(angle) * gap,
-        y: parent.y + Math.sin(angle) * gap,
-        angle,
-      });
+      const gap = distance + (indexInBranch % 2) * 24;
+      points.set(child.id, placeBubble(index,
+        parent.x + Math.cos(angle) * gap,
+        parent.y + Math.sin(angle) * gap,
+        angle, clearance,
+      ));
     });
   }
-  if (expandedNetwork) distributeNetwork(points);
   return points;
 }
 
@@ -287,6 +256,7 @@ function drawGraph() {
     for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
   }
   nodeButtons.clear();
+  captionScale = undefined;
   const center = makeNode(graph.focus, true);
   const children = displayedTopics.map((topic) => makeNode(topic));
   replaceContent($("nodes"), [center, ...children], measureGraph);
@@ -295,6 +265,12 @@ function drawGraph() {
 function measureGraph() {
   const width = viewport.clientWidth;
   const height = viewport.clientHeight;
+  if (width && height && measuredWidth && measuredHeight) {
+    view.x += (width - measuredWidth) * (1 - view.scale) / 2;
+    view.y += (height - measuredHeight) * (1 - view.scale) / 2;
+  }
+  measuredWidth = width;
+  measuredHeight = height;
   if (nodeButtons.size && width && height) {
     const points = networkLayout(width, height);
     nodePositions = new Map();
@@ -400,8 +376,16 @@ function queueFrame() {
     const { x, y } = view;
     const scale = spatial ? spatialGraph.scale : view.scale;
     surface.style.transform = spatial ? "none" : "translate3d(" + x + "px, " + y + "px, 0) scale(" + scale + ")";
-    viewport.classList.toggle("is-distant", scale < .82);
-    viewport.classList.toggle("show-detail-labels", scale >= 1.35);
+    viewport.classList.toggle("is-distant", scale <= labelsAppearAt);
+    viewport.classList.toggle("show-detail-labels", scale >= detailLabelsAppearAt);
+    if (!spatial && scale !== captionScale) {
+      captionScale = scale;
+      surface.style.setProperty("--caption-scale", 1 / scale);
+      for (const [id, button] of nodeButtons) {
+        const point = nodePositions.get(id);
+        if (point) updateCaption(button, scale, scale, point.radius);
+      }
+    }
     const grid = Math.max(12, 28 * scale);
     viewport.style.backgroundSize = spatial ? "" : grid + "px " + grid + "px";
     viewport.style.backgroundPosition = spatial ? "" : (x % grid) + "px " + (y % grid) + "px";
@@ -443,6 +427,64 @@ function setViewStatus(message = "") {
   $("view-status").hidden = !message;
 }
 
+function graphIsFullscreen() {
+  return fallbackFullscreen || document.fullscreenElement === graphPanel;
+}
+
+function updateFullscreen() {
+  const active = graphIsFullscreen();
+  graphPanel.classList.toggle("is-fullscreen", active);
+  graphPanel.classList.toggle("is-fullscreen-fallback", fallbackFullscreen);
+  document.body.classList.toggle("graph-fullscreen-lock", fallbackFullscreen);
+  const label = active ? "Exit fullscreen" : "Fullscreen graph";
+  fullscreenButton.setAttribute("aria-label", label);
+  fullscreenButton.title = label;
+  if (fallbackFullscreen) {
+    for (let item = graphPanel; item !== document.body; item = item.parentElement) {
+      for (const sibling of item.parentElement.children) {
+        if (sibling === item || sibling.inert) continue;
+        sibling.inert = true;
+        outsideGraph.push(sibling);
+      }
+    }
+  } else {
+    for (const sibling of outsideGraph.splice(0)) sibling.inert = false;
+  }
+  fullscreenButton.focus({ preventScroll: true });
+}
+
+async function toggleFullscreen() {
+  if (fullscreenPending) return;
+  if (fallbackFullscreen) {
+    fallbackFullscreen = false;
+    updateFullscreen();
+    return;
+  }
+  fullscreenPending = true;
+  try {
+    if (document.fullscreenElement === graphPanel) {
+      await document.exitFullscreen();
+      return;
+    }
+    try {
+      await graphPanel.requestFullscreen();
+    } catch {
+      fallbackFullscreen = true;
+      updateFullscreen();
+    }
+  } finally {
+    fullscreenPending = false;
+  }
+}
+
+fullscreenButton.addEventListener("click", toggleFullscreen);
+document.addEventListener("fullscreenchange", updateFullscreen);
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !fallbackFullscreen) return;
+  event.preventDefault();
+  toggleFullscreen();
+});
+
 function applyGraphView(mode) {
   graphView = mode;
   const spatial = mode === "3d";
@@ -457,6 +499,8 @@ function applyGraphView(mode) {
     : "Drag to pan and pinch to zoom. With the map focused, use arrow keys to pan, plus and minus to zoom, and Home to reset.";
   canvas.hidden = spatial;
   if (spatialGraph) spatialGraph.canvas.hidden = !spatial;
+  captionScale = undefined;
+  surface.style.removeProperty("--caption-scale");
   measureGraph();
 }
 
@@ -616,7 +660,10 @@ function enableMapControls() {
       : rect.right > stage.right - 8 ? stage.right - 8 - rect.right : 0;
     const dy = rect.top < stage.top + 8 ? stage.top + 8 - rect.top
       : rect.bottom > stage.bottom - 8 ? stage.bottom - 8 - rect.bottom : 0;
-    if (!dx && !dy) return;
+    if (!dx && !dy) {
+      if (graphView === "3d") queueFrame();
+      return;
+    }
     if (graphView === "3d") spatialGraph.center(node.dataset.focusKey);
     else {
       view.x += dx;
@@ -694,7 +741,7 @@ async function selectTopic(topic, fromGraph = false, quiet = false) {
   const focused = graph.focus.id === topic.id;
   const showPreview = !focused && topic.hasChildren;
   if (focused || showPreview || !quiet) renderDetails(topic, focused ? graph : null, !focused && !showPreview);
-  if (fromGraph && matchMedia("(max-width: 710px)").matches) {
+  if (fromGraph && !graphIsFullscreen() && matchMedia("(max-width: 710px)").matches) {
     $("inspector").scrollIntoView({ block: "nearest" });
   }
   if (focused || showPreview) return;
@@ -713,7 +760,7 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
   if (!quiet) setStatus(graph ? "Loading topic…" : "Loading the map…");
   try {
     const [next, currentOverview] = await Promise.all([
-      readGraph(id, levelsFor(id)),
+      readGraph(id, preferredLevels),
       id === root ? null : (!overview || quiet) ? readGraph(root) : overview,
     ]);
     if (sequence !== loadSequence) return;
@@ -729,7 +776,7 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
       collapsedBranches.clear();
       if (graphView === "3d") view = { x: 0, y: 0, scale: 1 };
       resetView();
-      $("branch-levels").value = levelsFor(id);
+      syncDepthControl();
     }
     if (collapseTopic) collapsedBranches.add(collapseTopic);
     document.title = (id === root ? "" : next.focus.name + " · ") + "Technology Map";
@@ -849,17 +896,21 @@ $("dependency-toggle").addEventListener("click", (event) => {
   event.currentTarget.setAttribute("aria-pressed", String(dependencyOverlay));
   queueFrame();
 });
-$("branch-levels").addEventListener("change", (event) => {
-  const input = event.currentTarget;
-  const levels = input.valueAsNumber;
-  const focusId = graph?.focus.id ?? urlFocus();
-  if (!Number.isSafeInteger(levels) || levels < 1) {
-    input.value = levelsFor(focusId);
-    return;
+function syncDepthControl() {
+  $("branch-levels").value = preferredLevels;
+  $("all-levels").setAttribute("aria-pressed", String(preferredLevels === -1));
+}
+
+function setPreferredLevels(levels) {
+  if (Number.isSafeInteger(levels) && (levels === -1 || levels >= 1) && levels !== preferredLevels) {
+    preferredLevels = levels;
+    load(graph?.focus.id ?? urlFocus(), { quiet: true });
   }
-  preferredLevels = levels;
-  load(focusId, { quiet: true });
-});
+  syncDepthControl();
+}
+
+$("all-levels").addEventListener("click", () => setPreferredLevels(-1));
+$("branch-levels").addEventListener("change", (event) => setPreferredLevels(event.currentTarget.valueAsNumber));
 enableMapControls();
 new ResizeObserver(measureGraph).observe(viewport);
 document.fonts.ready.then(measureGraph);

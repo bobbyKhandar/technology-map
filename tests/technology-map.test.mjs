@@ -180,7 +180,9 @@ test("branch reads reveal only the requested number of descendant levels", async
   assert.deepEqual(limited.descendants.map((item) => [item.id, item.depth]), [[grandchild.id, 2]]);
   assert.deepEqual(limited.visibleDependencies, [{ sourceId: grandchild.id, targetId: child.id }]);
   assert.equal((await read(3)).descendants.at(-1).id, greatGrandchild.id);
+  assert.deepEqual(await read(-1), await read(3));
   assert.equal((await request("/api/graph?levels=0")).status, 400);
+  assert.equal((await request("/api/graph?levels=-2")).status, 400);
 });
 
 test("the depth update follows saved IDs for matching concepts at multiple levels", async () => {

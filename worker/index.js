@@ -94,7 +94,7 @@ const subtree = `WITH RECURSIVE visible(owner_id, id, depth) AS (
   UNION ALL
   SELECT child.owner_id, child.id, parent.depth + 1
   FROM visible AS parent JOIN graph_topics AS child ON child.owner_id = parent.owner_id AND child.parent_id = parent.id
-  WHERE parent.depth < ?3
+  WHERE ?3 = -1 OR parent.depth < ?3
 )`;
 
 class GraphStore {
@@ -382,6 +382,7 @@ export function createWorker(assets) {
         "/": [assets.html, "text/html"],
         "/map.css": [assets.style, "text/css"],
         "/map.js": [assets.script, "text/javascript"],
+        "/map-layout.js": [assets.layout, "text/javascript"],
         "/map-3d.js": [assets.spatialScript, "text/javascript"],
         "/manrope.woff2": [font, "font/woff2"],
       }[url.pathname];
@@ -406,7 +407,9 @@ export function createWorker(assets) {
           return json(await store.search(text(url.searchParams.get("q") ?? "", "Query", 120, { optional: true })));
         }
         const levels = Number(url.searchParams.get("levels") ?? 1);
-        if (!Number.isSafeInteger(levels) || levels < 1) throw new GraphError("Levels must be a positive whole number.");
+        if (!Number.isSafeInteger(levels) || (levels !== -1 && levels < 1)) {
+          throw new GraphError("Use -1 for all levels or enter a positive whole number.");
+        }
         return json(await store.branch(text(url.searchParams.get("focus") ?? ROOT, "Focus ID", 128), levels));
       } catch (error) {
         if (error instanceof GraphError) return json({ error: error.message }, error.status);

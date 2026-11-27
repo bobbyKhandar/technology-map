@@ -12,7 +12,7 @@ const { values } = parseArgs({ options: {
 } });
 const DB = localD1(new URL("../.preview.sqlite", import.meta.url).pathname);
 
-const files = { html: "index.html", style: "map.css", script: "map.js" };
+const files = { html: "index.html", style: "map.css", script: "map.js", layout: "map-layout.js" };
 const font = await readFile(new URL("../web/fonts/manrope-latin.woff2", import.meta.url), "base64");
 const spatialScript = await buildMap3D();
 createServer(async (req, res) => {

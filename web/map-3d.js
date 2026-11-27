@@ -4,6 +4,7 @@ import {
   MeshBasicMaterial, MeshLambertMaterial, Object3D, PerspectiveCamera, Scene,
   SphereGeometry, TorusGeometry, Vector3, WebGLRenderer,
 } from "three";
+import { createCircleIndex, detailLabelsAppearAt, labelsAppearAt, updateCaption } from "./map-layout.js";
 
 const fieldOfView = 46;
 const halfAngle = Math.tan(fieldOfView * Math.PI / 360);
@@ -64,6 +65,7 @@ export function createSpatialGraph(host, onContextLost) {
   const target = new Vector3();
   const offset = new Vector3();
   const projected = new Vector3();
+  const transform = new Object3D();
   let azimuth = initialAzimuth;
   let elevation = initialElevation;
   let width = 1;
@@ -140,7 +142,6 @@ export function createSpatialGraph(host, onContextLost) {
     clearGraph();
     const origin = nodes[0];
     const depthRange = Math.min(190, Math.max(105, width * .45));
-    const transform = new Object3D();
     const color = new Color();
     instances = new InstancedMesh(sphere, nodeMaterial, nodes.length);
     instances.frustumCulled = false;
@@ -152,10 +153,9 @@ export function createSpatialGraph(host, onContextLost) {
       transform.updateMatrix();
       instances.setMatrixAt(index, transform.matrix);
       instances.setColorAt(index, color.set(tint));
-      const caption = button.querySelector(".node-caption");
       points.set(id, {
-        button, position: transform.position.clone(), radius,
-        depth: Number(button.dataset.depth), labelWidth: caption.offsetWidth, labelHeight: caption.offsetHeight,
+        button, position: transform.position.clone(), radius, index, overlapped: false,
+        depth: Number(button.dataset.depth), nameLength: button.textContent.length,
       });
     });
     labelOrder = [...points.values()].sort((a, b) => a.depth - b.depth);
@@ -178,26 +178,60 @@ export function createSpatialGraph(host, onContextLost) {
     dependencies.visible = showDependencies;
     const matrix = camera.matrixWorldInverse.elements;
     const scale = zoomScale();
-    const occupied = [];
-    for (const node of selected ? [selected, ...labelOrder.filter((item) => item !== selected)] : labelOrder) {
-      const { position, radius, button, labelWidth, labelHeight } = node;
+    const focused = labelOrder.find(({ button }) => button === document.activeElement && button.matches(":focus-visible"));
+    for (const node of labelOrder) {
+      const { position, radius, button } = node;
       projected.copy(position).project(camera);
       const visible = projected.z >= -1 && projected.z <= 1;
-      const x = visible ? (projected.x + 1) * width / 2 : -10000;
-      const y = visible ? (1 - projected.y) * height / 2 : -10000;
       const depth = matrix[2] * position.x + matrix[6] * position.y + matrix[10] * position.z + matrix[14];
-      const radiusPx = radius * height / (2 * halfAngle * Math.max(1, -depth));
-      const gap = Math.max(9, radiusPx + 6);
-      button.style.setProperty("--x", x + "px");
-      button.style.setProperty("--y", y + "px");
-      button.style.setProperty("--caption-gap", gap + "px");
+      node.x = visible ? (projected.x + 1) * width / 2 : -10000;
+      node.y = visible ? (1 - projected.y) * height / 2 : -10000;
+      node.cameraDistance = Math.max(1, -depth);
+      node.radiusPx = radius * height / (2 * halfAngle * node.cameraDistance);
+      node.visible = visible;
+      button.style.setProperty("--x", node.x + "px");
+      button.style.setProperty("--y", node.y + "px");
       button.style.setProperty("--depth-order", Math.round(999 / (1 + Math.max(0, -depth) / 400)));
+    }
+
+    // Depth keeps spheres apart in space. This pass also prevents overlapping silhouettes when orbiting.
+    const bubbles = createCircleIndex(32);
+    const priority = (node) => node === focused ? 0 : node === selected ? 1 : 2;
+    const nearestFirst = [...labelOrder].sort((a, b) => priority(a) - priority(b) || a.cameraDistance - b.cameraDistance);
+    let instancesChanged = false;
+    for (const node of nearestFirst) {
+      const { x, y, radiusPx } = node;
+      const radius = Math.min(Math.hypot(width, height), radiusPx * (node === selected ? 1.56 : 1.12) + 1);
+      const inFrame = node.visible && x + radius >= 0 && x - radius <= width && y + radius >= 0 && y - radius <= height;
+      const overlapped = inFrame && bubbles.overlaps(x, y, radius);
+      if (inFrame && !overlapped) bubbles.insert(x, y, radius);
+      node.button.classList.toggle("is-overlapped", overlapped);
+      if (overlapped !== node.overlapped) {
+        node.overlapped = overlapped;
+        transform.position.copy(node.position);
+        transform.scale.setScalar(overlapped ? 0 : node.radius);
+        transform.updateMatrix();
+        instances.setMatrixAt(node.index, transform.matrix);
+        instancesChanged = true;
+      }
+    }
+    if (instancesChanged) instances.instanceMatrix.needsUpdate = true;
+    selection.visible = Boolean(selected && !selected.overlapped);
+
+    const occupied = [];
+    const captionsFirst = [...labelOrder].sort((a, b) => priority(a) - priority(b) || a.depth - b.depth);
+    for (const node of captionsFirst) {
+      const { x, y, button } = node;
+      const { size, gap } = updateCaption(button, homeDistance / node.cameraDistance, 1, node.radiusPx);
+      const textWidth = node.nameLength * size * .55 + 10;
+      const labelWidth = Math.min(node.depth ? 132 : 166, textWidth);
+      const labelHeight = size * 1.25 * Math.ceil(textWidth / labelWidth) + 4;
       const left = x - labelWidth / 2 - 2;
       const right = x + labelWidth / 2 + 2;
       const top = y + gap;
       const bottom = top + labelHeight + 2;
-      const hiddenByZoom = node !== selected && node.depth > 0 && (scale < .82 || (node.depth > 2 && scale < 1.35));
-      const offscreen = right < 0 || left > width || bottom < 0 || top > height;
+      const hiddenByZoom = node !== focused && (scale <= labelsAppearAt || (node !== selected && node.depth > 2 && scale < detailLabelsAppearAt));
+      const offscreen = node.overlapped || right < 0 || left > width || bottom < 0 || top > height;
       const crowded = !offscreen && !hiddenByZoom && occupied.some((item) => (
         item.left < right && left < item.right && item.top < bottom && top < item.bottom
       ));
