@@ -1,4 +1,4 @@
-export const seedRevision = 3;
+export const seedRevision = 4;
 export const movedBranches = ["frontend", "backend", "data", "devops"];
 
 export const seedTopics = [
@@ -25,8 +25,8 @@ export const seedTopics = [
   ["version-control", "quality-delivery", "Version Control", "Track changes to source code so teammates can review them, combine their work, and revisit an earlier state."],
   ["release-strategies", "quality-delivery", "Release Strategies", "Choose how to introduce a new version, limit risk during rollout, and recover if the release causes problems."],
   ["monitoring-feedback", "quality-delivery", "Monitoring & Feedback", "Use operational signals to detect problems, check whether a release helped, and decide what to improve next."],
-  ["frontend", "system-design", "Frontend", "Build the part of an application people see and interact with."],
-  ["backend", "system-design", "Backend", "Handle requests, run business logic, and provide interfaces for other systems."],
+  ["frontend", "programming", "Frontend", "Build the part of an application people see and interact with."],
+  ["backend", "programming", "Backend", "Handle requests, run business logic, and provide interfaces for other systems."],
   ["data", "data-storage", "Data", "Store, retrieve, and model the information an application depends on."],
   ["devops", "quality-delivery", "DevOps", "Build, deploy, and operate software reliably."],
   ["boilerplates", "frontend", "Boilerplates", "Starting points that assemble the tools and configuration for a new frontend project."],

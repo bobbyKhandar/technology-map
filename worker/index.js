@@ -101,11 +101,12 @@ class GraphStore {
           UNION ALL
           SELECT child.id, parent.depth + 1 FROM graph_topics AS child
           JOIN destinations AS parent ON child.parent_id = parent.id
-          WHERE child.owner_id = ?1 AND child.normalized_name = ?4
+          WHERE child.owner_id = ?1 AND child.normalized_name = ?4 AND child.id <> ?5
         )
         UPDATE graph_topics
         SET parent_id = (SELECT id FROM destinations ORDER BY depth DESC LIMIT 1), position = ?6
-        WHERE owner_id = ?1 AND id = ?5 AND parent_id = ?2 AND EXISTS (SELECT 1 FROM destinations)`,
+        WHERE owner_id = ?1 AND id = ?5
+          AND parent_id <> (SELECT id FROM destinations ORDER BY depth DESC LIMIT 1)`,
       ROOT, topic.parentName, topic.normalizedName, topic.id, topic.position)),
       this.query(insertStarterTopics, starterDescendants, ROOT),
       // Use the saved ID if a user already created a topic at the same path.

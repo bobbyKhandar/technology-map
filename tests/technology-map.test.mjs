@@ -49,13 +49,15 @@ test("the overview starts with four explorable concept branches", async () => {
   assert.ok(graph.children.every((topic) => topic.hasChildren));
   const programming = await (await request("/api/graph?focus=programming")).json();
   assert.ok(programming.children.some((topic) => topic.name === "Control Flow"));
+  assert.ok(programming.children.some((topic) => topic.id === "frontend"));
+  assert.ok(programming.children.some((topic) => topic.id === "backend"));
 });
 
 test("the main branches include technologies and their prerequisites", async () => {
   const { request } = await fixture();
   const examples = [
-    ["nextjs", "System Design", "Frontend", "React"],
-    ["fastapi", "System Design", "Backend", "Python"],
+    ["nextjs", "Programming", "Frontend", "React"],
+    ["fastapi", "Programming", "Backend", "Python"],
     ["redis", "Data & Storage", "Data"],
     ["helm", "Quality & Delivery", "DevOps", "Kubernetes"],
   ];
@@ -73,8 +75,9 @@ test("the concept update moves saved branches and preserves custom topics and li
   const { request, DB } = await fixture();
   const saved = [
     ["software-engineering", null, "Software Engineering", ""],
-    ["frontend", "software-engineering", "Frontend", "My frontend notes."],
     ["custom-system-design", "software-engineering", "System Design", "My system design notes."],
+    ["custom-programming", "software-engineering", "Programming", "My programming notes."],
+    ["frontend", "custom-system-design", "Frontend", "My frontend notes."],
     ["frontend-frameworks", "frontend", "Frameworks", ""],
     ["react", "frontend-frameworks", "React", ""],
     ["custom-next", "frontend-frameworks", "Next.js", "My notes about routing."],
@@ -83,7 +86,7 @@ test("the concept update moves saved branches and preserves custom topics and li
     ...saved.map(([id, parent, name, description]) => DB.prepare(
       "INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description) VALUES (?, ?, ?, ?, ?, ?)",
     ).bind("owner", id, parent, name, name.toLowerCase(), description)),
-    DB.prepare("INSERT INTO graph_seed (owner_id, content_revision) VALUES (?, ?)").bind("owner", 2),
+    DB.prepare("INSERT INTO graph_seed (owner_id, content_revision) VALUES (?, ?)").bind("owner", 3),
   ]);
 
   const root = await (await request("/api/graph")).json();
@@ -91,11 +94,11 @@ test("the concept update moves saved branches and preserves custom topics and li
   const oldBranch = await (await request("/api/graph?focus=frontend")).json();
   assert.equal(oldBranch.focus.description, "My frontend notes.");
   assert.deepEqual(oldBranch.breadcrumbs.map((node) => node.id), [
-    "software-engineering", "custom-system-design", "frontend",
+    "software-engineering", "custom-programming", "frontend",
   ]);
-  const savedConcept = await (await request("/api/graph?focus=custom-system-design")).json();
-  assert.equal(savedConcept.focus.description, "My system design notes.");
-  assert.ok(savedConcept.children.some((node) => node.name === "Networking"));
+  const savedConcept = await (await request("/api/graph?focus=custom-programming")).json();
+  assert.equal(savedConcept.focus.description, "My programming notes.");
+  assert.ok(savedConcept.children.some((node) => node.name === "Control Flow"));
   const { matches } = await (await request("/api/search?q=Next.js")).json();
   assert.deepEqual(matches.map((topic) => topic.id), ["custom-next"]);
   assert.equal(matches[0].description, "My notes about routing.");
@@ -108,7 +111,7 @@ test("the concept update moves saved branches and preserves custom topics and li
 test("exploring Boilerplates shows its ancestors and linkable dependencies", async () => {
   const { request } = await fixture();
   const graph = await (await request("/api/graph?focus=boilerplates")).json();
-  assert.deepEqual(graph.breadcrumbs.map((topic) => topic.name), ["Software Engineering", "System Design", "Frontend", "Boilerplates"]);
+  assert.deepEqual(graph.breadcrumbs.map((topic) => topic.name), ["Software Engineering", "Programming", "Frontend", "Boilerplates"]);
   const starter = await (await request("/api/graph?focus=react-typescript-starter")).json();
   assert.deepEqual(starter.dependencies.map((topic) => topic.name), ["React", "TypeScript", "Vite"]);
 });
@@ -118,6 +121,25 @@ test("search returns the topic and its full path", async () => {
   const { matches } = await (await request("/api/search?q=postgres")).json();
   assert.equal(matches[0].name, "PostgreSQL");
   assert.deepEqual(matches[0].path, ["Software Engineering", "Data & Storage", "Data", "Databases", "PostgreSQL"]);
+});
+
+test("the overview and nested branches can grow past their starter breadth and depth", async () => {
+  const { call, request } = await fixture();
+  const read = async (id) => (await request("/api/graph?focus=" + id)).json();
+  const add = async (parentId, name) => (await call("add_topic", { parentId, name })).structuredContent.topic;
+  const root = "software-engineering";
+  const extraBranches = await Promise.all(Array.from({ length: 12 }, (_, i) => add(root, "Branch " + (i + 1))));
+  assert.equal((await read(root)).children.length, 16);
+
+  const parent = extraBranches[0];
+  const children = await Promise.all(Array.from({ length: 15 }, (_, i) => add(parent.id, "Child " + (i + 1))));
+  assert.equal((await read(parent.id)).children.length, 15);
+  let descendant = children[0];
+  for (const label of ["Third level", "Fourth level", "Fifth level", "Sixth level"]) {
+    descendant = await add(descendant.id, label);
+  }
+  const path = (await read(descendant.id)).breadcrumbs.map((topic) => topic.name);
+  assert.deepEqual(path, ["Software Engineering", "Branch 1", "Child 1", "Third level", "Fourth level", "Fifth level", "Sixth level"]);
 });
 
 test("MCP topic and dependency edits persist to the browser API and are idempotent", async () => {

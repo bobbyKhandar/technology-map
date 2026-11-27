@@ -13,7 +13,6 @@ const minZoom = .35;
 const maxZoom = 4;
 let view = { x: 0, y: 0, scale: 1 };
 let frame = 0;
-let graphHeight = 0;
 let nodePositions = new Map();
 let graph;
 let overview;
@@ -60,10 +59,11 @@ function topicIcon(topic) {
   return mark;
 }
 
-function replaceContent(container, ...items) {
+function replaceContent(container, items, afterReplace) {
   const active = document.activeElement;
   const key = container.contains(active) ? active.dataset.focusKey : undefined;
   container.replaceChildren(...items);
+  afterReplace?.();
   if (!key) return;
   const replacement = [...container.querySelectorAll("[data-focus-key]")]
     .find((item) => item.dataset.focusKey === key);
@@ -94,7 +94,7 @@ function setStatus(message = "", error = false) {
 function drawNavigation() {
   const branch = graph.breadcrumbs[1]?.id;
   const nav = $("branch-list");
-  replaceContent(nav, ...overview.children.map((topic) => {
+  replaceContent(nav, overview.children.map((topic) => {
     const link = topicLink(topic, "side-link");
     link.dataset.focusKey = topic.id;
     link.prepend(topicIcon(topic));
@@ -116,34 +116,37 @@ function drawNavigation() {
     divider.setAttribute("aria-hidden", "true");
     return [divider, item];
   });
-  replaceContent($("breadcrumbs"), ...crumbs);
+  replaceContent($("breadcrumbs"), crumbs);
 }
 
-function layout(count) {
+function layout(buttons, width, viewportHeight) {
   const small = [
     [], [[50, 67]], [[25, 70], [75, 70]], [[25, 25], [75, 25], [50, 77]],
     [[24, 25], [76, 25], [24, 76], [76, 76]],
   ];
+  const [focus, ...children] = buttons;
+  const count = children.length;
   if (count < small.length) {
-    return { center: [50, count === 1 || count === 2 ? 39 : 51], children: small[count], extraHeight: 0 };
+    return { points: [[50, count === 1 || count === 2 ? 39 : 51], ...small[count]], height: viewportHeight };
   }
-  const rows = Math.ceil(count / 2);
-  const height = Math.max(430, 172 + rows * 81);
-  return {
-    center: [50, 126 / height * 100],
-    children: Array.from({ length: count }, (_, i) => [
-      i === count - 1 && count % 2 ? 50 : i % 2 ? 75 : 25,
-      (215 + Math.floor(i / 2) * 81) / height * 100,
-    ]),
-    extraHeight: height,
-  };
+  const columns = Math.max(2, Math.floor(width / 212));
+  const heights = children.map((button) => button.offsetHeight);
+  const focusHeight = focus.offsetHeight;
+  const points = [[50, 40 + focusHeight / 2]];
+  let top = 40 + focusHeight + 48;
+  for (let offset = 0; offset < count; offset += columns) {
+    const row = heights.slice(offset, offset + columns);
+    const rowHeight = Math.max(...row);
+    row.forEach((_, index) => points.push([(index + .5) * 100 / row.length, top + rowHeight / 2]));
+    top += rowHeight + 26;
+  }
+  const height = Math.max(viewportHeight, top + 14);
+  return { points: points.map(([x, y]) => [x, y / height * 100]), height };
 }
 
-function makeNode(topic, [x, y], central = false) {
+function makeNode(topic, central = false) {
   const button = element("button", central ? "node central" : "node");
   button.type = "button";
-  button.style.setProperty("--x", x + "%");
-  button.style.setProperty("--y", y + "%");
   const family = topicFamily(topic.id);
   if (family) button.dataset.family = family;
   button.dataset.focusKey = topic.id;
@@ -162,23 +165,31 @@ function updateSelection() {
 }
 
 function drawGraph() {
-  const placement = layout(graph.children.length);
-  graphHeight = placement.extraHeight;
   nodeButtons.clear();
-  const center = makeNode(graph.focus, placement.center, true);
-  const children = graph.children.map((topic, i) => makeNode(topic, placement.children[i]));
-  replaceContent($("nodes"), center, ...children);
-  measureGraph();
+  const center = makeNode(graph.focus, true);
+  const children = graph.children.map((topic) => makeNode(topic));
+  replaceContent($("nodes"), [center, ...children], measureGraph);
 }
 
 function measureGraph() {
-  surface.style.height = Math.max(viewport.clientHeight, graphHeight) + "px";
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  const buttons = [...nodeButtons.values()];
+  if (buttons.length && height) {
+    const placement = layout(buttons, width, height);
+    surface.style.height = placement.height + "px";
+    buttons.forEach((button, index) => {
+      const [x, y] = placement.points[index];
+      button.style.setProperty("--x", x + "%");
+      button.style.setProperty("--y", y + "%");
+    });
+  }
   nodePositions = new Map(Array.from(nodeButtons, ([id, item]) => [id, {
     x: item.offsetLeft, y: item.offsetTop, width: item.offsetWidth, height: item.offsetHeight,
   }]));
   const ratio = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(viewport.clientWidth * ratio);
-  canvas.height = Math.round(viewport.clientHeight * ratio);
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
   queueFrame();
 }
 
@@ -442,7 +453,7 @@ function renderDetails(topic, full, loading = false) {
   const dependents = detailList("Used by", (full?.dependents ?? []).map((item) => topicLink(item)));
   const pending = loading && element("p", "", "Loading connections…");
   if (pending) pending.setAttribute("role", "status");
-  replaceContent(panel, ...[title, description, open, pending, dependencies, dependents, branch, resources].filter(Boolean));
+  replaceContent(panel, [title, description, open, pending, dependencies, dependents, branch, resources].filter(Boolean));
 }
 
 let selectionSequence = 0;
