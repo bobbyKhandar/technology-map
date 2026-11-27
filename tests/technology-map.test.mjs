@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { localD1 } from "../scripts/sqlite.mjs";
+
+const entry = new URL("../worker/index.js", import.meta.url);
+const ready = async () => {
+  const { createWorker } = await import(entry);
+  const DB = localD1();
+  const worker = createWorker({ html: "<main></main>", style: "", script: "" });
+  const host = "https://map.example.test";
+  function request(path, { user = "owner", body } = {}) {
+    const headers = new Headers(user ? { "oai-authenticated-user-id": user } : {});
+    if (body) headers.set("Content-Type", "application/json");
+    return worker.fetch(new Request(host + path, {
+      headers,
+      method: body ? "POST" : "GET",
+      body: body ? JSON.stringify(body) : undefined,
+    }), { DB });
+  }
+  async function rpc(method, params = {}, user = "owner") {
+    const response = await request("/mcp", { user, body: { jsonrpc: "2.0", id: 42, method, params } });
+    return { status: response.status, ...(await response.json()) };
+  }
+  async function call(name, args, user) {
+    const response = await rpc("tools/call", { name, arguments: args }, user);
+    return response.result;
+  }
+  return { request, rpc, call };
+};
+
+async function fixture() {
+  try {
+    return await ready();
+  } catch (error) {
+    if (error.code === "ERR_MODULE_NOT_FOUND") assert.fail("The Technology Map Worker is missing.");
+    throw error;
+  }
+}
+
+test("the overview shows exactly four main branches", async () => {
+  const { request } = await fixture();
+  const response = await request("/api/graph");
+  assert.equal(response.status, 200);
+  const graph = await response.json();
+  assert.equal(graph.focus.name, "Software Engineering");
+  assert.deepEqual(graph.children.map((topic) => topic.name), ["Frontend", "Backend", "Data", "DevOps"]);
+});
+
+test("exploring Boilerplates shows its ancestors and linkable dependencies", async () => {
+  const { request } = await fixture();
+  const graph = await (await request("/api/graph?focus=boilerplates")).json();
+  assert.deepEqual(graph.breadcrumbs.map((topic) => topic.name), ["Software Engineering", "Frontend", "Boilerplates"]);
+  const starter = await (await request("/api/graph?focus=react-typescript-starter")).json();
+  assert.deepEqual(starter.dependencies.map((topic) => topic.name), ["React", "TypeScript", "Vite"]);
+});
+
+test("search returns the topic and its full path", async () => {
+  const { request } = await fixture();
+  const { matches } = await (await request("/api/search?q=postgres")).json();
+  assert.equal(matches[0].name, "PostgreSQL");
+  assert.deepEqual(matches[0].path, ["Software Engineering", "Data", "Databases", "PostgreSQL"]);
+});
+
+test("MCP topic and dependency edits persist to the browser API and are idempotent", async () => {
+  const { request, call } = await fixture();
+  const args = { parentId: "frontend-frameworks", name: "Astro" };
+  const added = await call("add_topic", args);
+  const topic = added.structuredContent.topic;
+  assert.equal(added.structuredContent.url, "https://map.example.test/?focus=" + topic.id);
+  const same = await call("add_topic", { ...args, name: " ASTRO " });
+  assert.equal(same.structuredContent.topic.id, topic.id);
+  assert.equal(same.structuredContent.created, false);
+
+  const link = { sourceId: topic.id, targetId: "vite" };
+  assert.equal((await call("add_dependency", link)).structuredContent.created, true);
+  assert.equal((await call("add_dependency", link)).structuredContent.created, false);
+  const graph = await (await request("/api/graph?focus=" + topic.id)).json();
+  assert.deepEqual(graph.dependencies.map((node) => node.name), ["Vite"]);
+  const vite = await (await request("/api/graph?focus=vite")).json();
+  assert.ok(vite.dependents.some((node) => node.id === topic.id));
+});
+
+test("invalid dependencies leave the graph unchanged", async () => {
+  const { request, call } = await fixture();
+  for (const targetId of ["vite", "missing"]) {
+    assert.equal((await call("add_dependency", { sourceId: "vite", targetId })).isError, true);
+  }
+  const graph = await (await request("/api/graph?focus=vite")).json();
+  assert.deepEqual(graph.dependencies, []);
+});
+
+test("graph data requires identity and remains private to its owner", async () => {
+  const { request, rpc, call } = await fixture();
+  assert.equal((await request("/api/graph", { user: null })).status, 401);
+  assert.equal((await rpc("tools/call", { name: "get_branch" }, null)).status, 401);
+  await call("add_topic", { parentId: "frontend-frameworks", name: "Private Scratch Topic" });
+  const { matches } = await (await request("/api/search?q=private+scratch", { user: "other" })).json();
+  assert.deepEqual(matches, []);
+});
+
+test("MCP discovery advertises all four graph operations", async () => {
+  const { rpc } = await fixture();
+  assert.deepEqual((await rpc("server/discover", {}, null)).result.supportedVersions, ["2026-07-28"]);
+  assert.deepEqual((await rpc("tools/list", {}, null)).result.tools.map((tool) => tool.name), [
+    "search_graph", "get_branch", "add_topic", "add_dependency",
+  ]);
+});

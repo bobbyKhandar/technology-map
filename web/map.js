@@ -1,0 +1,420 @@
+const $ = (id) => document.getElementById(id);
+const root = "software-engineering";
+const palette = {
+  [root]: "#6de5cd", frontend: "#76a9ff", backend: "#b396f4", data: "#6de5cd", devops: "#f1b977",
+};
+const nodeButtons = new Map();
+let graph;
+let overview;
+let selectedId;
+let loadSequence = 0;
+let zoom = 100;
+let searchTimer;
+let searchRequest;
+let renderedQuery = "";
+
+function element(tag, className, label) {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  if (label !== undefined) item.textContent = label;
+  return item;
+}
+
+const topicHref = (id) => id === root ? "/" : "/?focus=" + encodeURIComponent(id);
+const urlFocus = () => new URL(location.href).searchParams.get("focus") ?? root;
+
+function topicLink(topic, className, label = topic.name) {
+  const link = element("a", className, label);
+  link.href = topicHref(topic.id);
+  link.dataset.topic = topic.id;
+  return link;
+}
+
+function dot(color) {
+  const mark = element("span", "node-dot");
+  mark.style.setProperty("--topic-color", color);
+  mark.setAttribute("aria-hidden", "true");
+  return mark;
+}
+
+async function read(path, signal) {
+  const response = await fetch(path, { cache: "no-store", signal });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "The map could not be loaded.");
+  return data;
+}
+
+function readGraph(id) {
+  return read("/api/graph?focus=" + encodeURIComponent(id));
+}
+
+function setStatus(message = "", error = false) {
+  const status = $("status");
+  status.hidden = !message;
+  status.textContent = message;
+  status.classList.toggle("error", error);
+}
+
+function drawNavigation() {
+  const branch = graph.breadcrumbs[1]?.id;
+  const nav = $("branch-list");
+  nav.replaceChildren(...overview.children.map((topic) => {
+    const link = topicLink(topic, "side-link");
+    link.prepend(dot(palette[topic.id] ?? palette[root]));
+    if (topic.id === graph.focus.id) link.setAttribute("aria-current", "page");
+    else if (topic.id === branch) link.classList.add("is-active");
+    return link;
+  }));
+
+  if (graph.focus.id === root) $("overview").setAttribute("aria-current", "page");
+  else $("overview").removeAttribute("aria-current");
+
+  const crumbs = graph.breadcrumbs.flatMap((topic, index) => {
+    const current = index === graph.breadcrumbs.length - 1;
+    const item = current ? element("span", "", topic.name) : topicLink(topic);
+    if (current) item.setAttribute("aria-current", "page");
+    if (!index) return [item];
+    const divider = element("span", "crumb-divider", "/");
+    divider.setAttribute("aria-hidden", "true");
+    return [divider, item];
+  });
+  $("breadcrumbs").replaceChildren(...crumbs);
+}
+
+function layout(count) {
+  const small = [
+    [], [[50, 73]], [[24, 65], [76, 65]], [[24, 27], [76, 27], [50, 77]],
+    [[24, 27], [76, 27], [24, 75], [76, 75]],
+  ];
+  if (count < small.length) {
+    return { center: [50, count === 2 ? 39 : 51], children: small[count], extraHeight: 0 };
+  }
+  const rows = Math.ceil(count / 2);
+  const height = Math.max(430, 172 + rows * 81);
+  return {
+    center: [50, 126 / height * 100],
+    children: Array.from({ length: count }, (_, i) => [
+      i === count - 1 && count % 2 ? 50 : i % 2 ? 75 : 25,
+      (215 + Math.floor(i / 2) * 81) / height * 100,
+    ]),
+    extraHeight: height,
+  };
+}
+
+function colorFor(topic) {
+  return palette[topic.id] ?? palette[graph.breadcrumbs[1]?.id] ?? palette[root];
+}
+
+function makeNode(topic, [x, y], central = false) {
+  const button = element("button", central ? "node central" : "node");
+  button.type = "button";
+  button.style.setProperty("--x", x + "%");
+  button.style.setProperty("--y", y + "%");
+  const color = colorFor(topic);
+  button.style.setProperty("--topic-color", color);
+  button.append(dot(color), element("span", "", topic.name));
+  button.addEventListener("click", () => selectTopic(topic, true));
+  nodeButtons.set(topic.id, button);
+  return button;
+}
+
+function updateSelection() {
+  for (const [id, button] of nodeButtons) {
+    const selected = id === selectedId;
+    button.setAttribute("aria-pressed", String(selected));
+    button.classList.toggle("is-selected", selected);
+  }
+}
+
+function drawGraph() {
+  const placement = layout(graph.children.length);
+  $("surface").dataset.extended = placement.extraHeight;
+  nodeButtons.clear();
+  const center = makeNode(graph.focus, placement.center, true);
+  const children = graph.children.map((topic, i) => makeNode(topic, placement.children[i]));
+  $("nodes").replaceChildren(center, ...children);
+  applyZoom();
+}
+
+function drawConnections() {
+  if (!graph) return;
+  const canvas = $("connections");
+  const box = canvas.getBoundingClientRect();
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(box.width * ratio);
+  canvas.height = Math.round(box.height * ratio);
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !box.width || !box.height) return;
+  ctx.scale(ratio, ratio);
+  const positions = new Map(Array.from(nodeButtons, ([id, item]) => {
+    const rect = item.getBoundingClientRect();
+    return [id, { x: rect.left + rect.width / 2 - box.left, y: rect.top + rect.height / 2 - box.top, width: rect.width, height: rect.height }];
+  }));
+  const center = positions.get(graph.focus.id);
+
+  function anchor(from, to) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const scale = Math.min((from.width / 2 + 5) / Math.abs(dx), (from.height / 2 + 5) / Math.abs(dy));
+    return [from.x + dx * scale, from.y + dy * scale];
+  }
+
+  function connect(from, to, dependency) {
+    const [x1, y1] = anchor(from, to);
+    const [x2, y2] = anchor(to, from);
+    ctx.strokeStyle = dependency ? "#e5b177" : "#587b9b";
+    ctx.lineWidth = dependency ? 1.75 : 1.4;
+    ctx.setLineDash(dependency ? [5, 5] : []);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    if (dependency) {
+      const distance = Math.hypot(x2 - x1, y2 - y1);
+      const curve = Math.min(36, distance * .18);
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      const midX = (x1 + x2) / 2 - Math.sin(angle) * curve;
+      const midY = (y1 + y2) / 2 + Math.cos(angle) * curve;
+      ctx.quadraticCurveTo(midX, midY, x2, y2);
+      ctx.stroke();
+      const tangent = Math.atan2(y2 - midY, x2 - midX);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x2 - 7 * Math.cos(tangent - .52), y2 - 7 * Math.sin(tangent - .52));
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x2 - 7 * Math.cos(tangent + .52), y2 - 7 * Math.sin(tangent + .52));
+    } else {
+      ctx.lineTo(x2, y2);
+    }
+    ctx.stroke();
+  }
+
+  for (const topic of graph.children) connect(center, positions.get(topic.id), false);
+  for (const edge of graph.visibleDependencies) {
+    const from = positions.get(edge.sourceId);
+    const to = positions.get(edge.targetId);
+    if (from && to) connect(from, to, true);
+  }
+}
+
+function applyZoom() {
+  const surface = $("surface");
+  const viewport = $("viewport");
+  const baseHeight = Math.max(viewport.clientHeight, Number(surface.dataset.extended || 0));
+  surface.style.width = zoom + "%";
+  surface.style.height = Math.round(baseHeight * zoom / 100) + "px";
+  surface.style.flex = zoom < 100 ? "0 0 auto" : "1 0 auto";
+  surface.style.marginInline = zoom <= 100 ? "auto" : "0";
+  $("zoom-reset").textContent = zoom + "%";
+  $("zoom-out").disabled = zoom <= 70;
+  $("zoom-in").disabled = zoom >= 180;
+  drawConnections();
+}
+
+function detailList(title, links) {
+  if (!links.length) return null;
+  const group = element("section", "detail-group");
+  const list = element("ul", "detail-list");
+  for (const link of links) {
+    const item = element("li");
+    item.append(link);
+    list.append(item);
+  }
+  group.append(element("h3", "", title), list);
+  return group;
+}
+
+function renderDetails(topic, full, loading = false) {
+  const panel = $("details");
+  const focused = topic.id === graph.focus.id;
+  const kind = element("span", "topic-kind");
+  kind.append(dot(colorFor(topic)), document.createTextNode(topic.id === root ? "Map root" : topic.hasChildren ? "Branch" : "Topic"));
+  const title = element("h2", "", topic.name);
+  const description = topic.description && element("p", "", topic.description);
+  const open = !focused && topicLink(topic, "button button-primary", topic.hasChildren ? "Explore branch" : "Open topic");
+  const resources = detailList("Resources", topic.resources.map((resource) => {
+    const link = element("a", "resource", resource.label);
+    link.href = resource.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }));
+  const branch = detailList("Explore topics", (full?.children ?? []).map((child) => {
+    const link = topicLink(child);
+    link.prepend(dot(colorFor(child)));
+    return link;
+  }));
+  const dependencies = detailList("Depends on", (full?.dependencies ?? []).map((item) => topicLink(item)));
+  const dependents = detailList("Used by", (full?.dependents ?? []).map((item) => topicLink(item)));
+  const pending = loading && element("p", "", "Loading connections…");
+  if (pending) pending.setAttribute("role", "status");
+  panel.replaceChildren(...[kind, title, description, open, pending, dependencies, dependents, branch, resources].filter(Boolean));
+}
+
+let selectionSequence = 0;
+
+async function selectTopic(topic, fromGraph = false) {
+  const sequence = ++selectionSequence;
+  selectedId = topic.id;
+  updateSelection();
+  const focused = graph.focus.id === topic.id;
+  renderDetails(topic, focused ? graph : null, !focused);
+  if (fromGraph && matchMedia("(max-width: 765px)").matches) {
+    $("inspector").scrollIntoView({ block: "nearest" });
+  }
+  if (focused) return;
+  try {
+    const details = await readGraph(topic.id);
+    if (sequence === selectionSequence) renderDetails(details.focus, details);
+  } catch (error) {
+    if (sequence !== selectionSequence) return;
+    renderDetails(topic, null);
+    $("details").append(element("p", "", error.message));
+  }
+}
+
+async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = false } = {}) {
+  const sequence = ++loadSequence;
+  if (!quiet) setStatus(graph ? "Loading topic…" : "Loading the map…");
+  try {
+    const [next, currentOverview] = await Promise.all([
+      readGraph(id),
+      id === root ? null : (!overview || quiet) ? readGraph(root) : overview,
+    ]);
+    if (sequence !== loadSequence) return;
+    const previousId = graph?.focus.id;
+    const previousSelection = selectedId;
+    graph = next;
+    overview = currentOverview ?? next;
+    if (push && urlFocus() !== id) history.pushState(null, "", topicHref(id));
+    if (previousId !== id) {
+      zoom = 100;
+      $("viewport").scrollTo(0, 0);
+    }
+    document.title = (id === root ? "" : next.focus.name + " · ") + "Technology Map";
+    $("heading").textContent = id === root ? "Overview" : next.focus.name;
+    drawNavigation();
+    drawGraph();
+    selectTopic(previousId === id ? next.children.find((topic) => topic.id === previousSelection) ?? next.focus : next.focus);
+    setStatus();
+    if (moveFocus) $("heading").focus({ preventScroll: true });
+  } catch (error) {
+    if (sequence === loadSequence) setStatus(error.message, true);
+  }
+}
+
+function closeSearch() {
+  clearTimeout(searchTimer);
+  searchRequest?.abort();
+  $("search-results").hidden = true;
+}
+
+async function searchTopics(query) {
+  searchRequest?.abort();
+  const request = new AbortController();
+  searchRequest = request;
+  const results = $("search-results");
+  const loading = element("p", "", "Searching…");
+  loading.setAttribute("role", "status");
+  results.replaceChildren(loading);
+  renderedQuery = "";
+  results.hidden = false;
+  try {
+    const { matches } = await read("/api/search?q=" + encodeURIComponent(query), request.signal);
+    if (request.signal.aborted) return;
+    renderedQuery = query;
+    if (!matches.length) {
+      const empty = element("p", "", "No topics match your search.");
+      empty.setAttribute("role", "status");
+      results.replaceChildren(empty);
+      return;
+    }
+    results.replaceChildren(...matches.map((topic) => {
+      const link = topicLink(topic, "search-result", "");
+      link.append(element("strong", "", topic.name), element("small", "", topic.path.join(" / ")));
+      return link;
+    }));
+  } catch (error) {
+    if (!request.signal.aborted) results.replaceChildren(element("p", "", error.message));
+  }
+}
+
+function scheduleSearch() {
+  const query = $("search").value.trim();
+  closeSearch();
+  if (query) searchTimer = setTimeout(() => searchTopics(query), 140);
+}
+
+$("search").addEventListener("input", scheduleSearch);
+$("search").addEventListener("focus", () => {
+  if ($("search").value.trim()) scheduleSearch();
+});
+$("search-box").addEventListener("keydown", (event) => {
+  const links = [...$("search-results").querySelectorAll("a")];
+  const index = links.indexOf(document.activeElement);
+  if (event.key === "Escape") {
+    closeSearch();
+    if (index >= 0) {
+      $("search").focus();
+      closeSearch();
+    }
+  } else if (event.key === "Enter" && index < 0 && !$("search-results").hidden && renderedQuery === $("search").value.trim() && links.length) {
+    event.preventDefault();
+    links[0].click();
+  } else if (["ArrowDown", "ArrowUp"].includes(event.key) && !$("search-results").hidden && links.length) {
+    event.preventDefault();
+    if (event.key === "ArrowDown") links[(index + 1) % links.length].focus();
+    else if (index <= 0) $("search").focus();
+    else links[index - 1].focus();
+  }
+});
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-topic]");
+  if (link && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    closeSearch();
+    $("search").value = "";
+    load(link.dataset.topic, { push: true, moveFocus: true });
+    if (matchMedia("(max-width: 765px)").matches) $("heading").scrollIntoView({ block: "nearest" });
+  } else if (!$("search-box").contains(event.target)) {
+    closeSearch();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !event.target.closest("input, textarea, [contenteditable], dialog[open]")) {
+    event.preventDefault();
+    $("search").focus();
+  }
+});
+
+window.addEventListener("popstate", () => load(urlFocus(), { moveFocus: true }));
+window.addEventListener("focus", () => {
+  if (graph && document.visibilityState === "visible") load(urlFocus(), { quiet: true });
+});
+$("refresh").addEventListener("click", () => load(urlFocus(), { quiet: true }));
+$("zoom-out").addEventListener("click", () => { zoom = Math.max(70, zoom - 15); applyZoom(); });
+$("zoom-in").addEventListener("click", () => { zoom = Math.min(180, zoom + 15); applyZoom(); });
+$("zoom-reset").addEventListener("click", () => { zoom = 100; applyZoom(); $("viewport").scrollTo(0, 0); });
+new ResizeObserver(drawConnections).observe($("surface"));
+
+const dialog = $("help-dialog");
+$("help").addEventListener("click", () => {
+  $("copy-example").textContent = "Copy example";
+  dialog.showModal();
+});
+$("copy-example").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("example").textContent);
+    $("copy-example").textContent = "Copied";
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents($("example"));
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    $("copy-example").textContent = "Example selected";
+  }
+});
+
+load();
