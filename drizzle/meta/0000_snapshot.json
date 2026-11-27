@@ -1,0 +1,233 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "84e1f0ff-fafe-4851-8e8f-8f4f27fdb04c",
+  "prevId": "00000000-0000-0000-0000-000000000000",
+  "tables": {
+    "graph_topics": {
+      "name": "graph_topics",
+      "columns": {
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "normalized_name": {
+          "name": "normalized_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
+        "resources": {
+          "name": "resources",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 100
+        }
+      },
+      "indexes": {
+        "graph_topics_parent": {
+          "name": "graph_topics_parent",
+          "columns": [
+            "owner_id",
+            "parent_id",
+            "position",
+            "name"
+          ],
+          "isUnique": false
+        },
+        "graph_topics_owner_id_parent_id_normalized_name_unique": {
+          "name": "graph_topics_owner_id_parent_id_normalized_name_unique",
+          "columns": [
+            "owner_id",
+            "parent_id",
+            "normalized_name"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "graph_topics_owner_id_parent_id_graph_topics_owner_id_id_fk": {
+          "name": "graph_topics_owner_id_parent_id_graph_topics_owner_id_id_fk",
+          "tableFrom": "graph_topics",
+          "tableTo": "graph_topics",
+          "columnsFrom": [
+            "owner_id",
+            "parent_id"
+          ],
+          "columnsTo": [
+            "owner_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "graph_topics_owner_id_id_pk": {
+          "columns": [
+            "owner_id",
+            "id"
+          ],
+          "name": "graph_topics_owner_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "graph_dependencies": {
+      "name": "graph_dependencies",
+      "columns": {
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source_id": {
+          "name": "source_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "graph_dependencies_target": {
+          "name": "graph_dependencies_target",
+          "columns": [
+            "owner_id",
+            "target_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "graph_dependencies_owner_id_source_id_graph_topics_owner_id_id_fk": {
+          "name": "graph_dependencies_owner_id_source_id_graph_topics_owner_id_id_fk",
+          "tableFrom": "graph_dependencies",
+          "tableTo": "graph_topics",
+          "columnsFrom": [
+            "owner_id",
+            "source_id"
+          ],
+          "columnsTo": [
+            "owner_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "graph_dependencies_owner_id_target_id_graph_topics_owner_id_id_fk": {
+          "name": "graph_dependencies_owner_id_target_id_graph_topics_owner_id_id_fk",
+          "tableFrom": "graph_dependencies",
+          "tableTo": "graph_topics",
+          "columnsFrom": [
+            "owner_id",
+            "target_id"
+          ],
+          "columnsTo": [
+            "owner_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "graph_dependencies_owner_id_source_id_target_id_pk": {
+          "columns": [
+            "owner_id",
+            "source_id",
+            "target_id"
+          ],
+          "name": "graph_dependencies_owner_id_source_id_target_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "graph_dependencies_no_self_link": {
+          "name": "graph_dependencies_no_self_link",
+          "value": "\"graph_dependencies\".\"source_id\" <> \"graph_dependencies\".\"target_id\""
+        }
+      }
+    },
+    "graph_seed": {
+      "name": "graph_seed",
+      "columns": {
+        "owner_id": {
+          "name": "owner_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}
