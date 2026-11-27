@@ -143,7 +143,7 @@ button:disabled { cursor: default; opacity: .45; }
 .atlas { display: grid; grid-template-columns: minmax(0, 1fr) 304px; gap: 16px; align-items: start; }
 .graph { position: relative; height: max(510px, calc(100dvh - 230px)); min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .graph-toolbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 54px; padding: 8px 12px 8px 16px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 54px; padding: 8px 12px 8px 16px;
   background: var(--paper); border-bottom: 1px solid var(--line-soft);
 }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: .875rem; }
@@ -159,6 +159,11 @@ button:disabled { cursor: default; opacity: .45; }
 .branch-levels { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .875rem; }
 .branch-levels input { width: 56px; min-height: 36px; padding: 4px 5px 4px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--paper); }
 .graph-controls { display: flex; align-items: center; gap: 8px; }
+.view-switch { display: inline-flex; flex: 0 0 auto; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 7px; background: #f5f4fa; }
+.view-switch button { min-width: 36px; min-height: 30px; border: 0; border-radius: 4px; padding: 0 6px; background: transparent; color: var(--muted); font-size: .8125rem; font-weight: 800; }
+.view-switch button:hover { color: var(--ink); }
+.view-switch button[aria-pressed="true"] { background: #e4dff8; color: #3b2a79; }
+.view-status { margin: 0; padding: 7px 12px; background: var(--paper); color: var(--muted); font-size: .8125rem; }
 .zoom { display: flex; flex: 0 0 auto; align-items: center; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
 .zoom button {
   display: grid; place-items: center; height: 34px; padding-inline: 8px;
@@ -186,6 +191,14 @@ button:disabled { cursor: default; opacity: .45; }
 }
 .graph-viewport canvas, .nodes { position: absolute; inset: 0; width: 100%; height: 100%; }
 .graph-viewport canvas { pointer-events: none; }
+.graph-viewport.is-3d { background: radial-gradient(ellipse at 47% 44%, #22304b 0%, #151b2f 65%, #101425 100%); }
+.graph-viewport.is-3d .node { z-index: var(--depth-order, 1); }
+.graph-viewport.is-3d .node:is(:hover, :focus-visible, .is-selected) { z-index: 1002; }
+.graph-viewport.is-3d .node-orb { visibility: hidden; }
+.graph-viewport.is-3d .node-caption { top: calc(50% + var(--caption-gap, 13px)); }
+.graph-viewport.is-3d .node.is-label-crowded:not(:hover, :focus-visible, .is-selected) .node-caption { visibility: hidden; }
+.graph-viewport.is-3d .node.is-selected .node-caption { box-shadow: 0 3px 10px #101425a8; }
+#view-hint.is-3d :is(.pointing-hint, .touch-hint) { display: none; }
 .node {
   position: absolute; left: var(--x); top: var(--y); transform: translate(-50%, -50%);
   display: grid; place-items: center; width: 44px; height: 44px;
@@ -286,12 +299,12 @@ button:disabled { cursor: default; opacity: .45; }
 }
 @media (max-width: 550px) {
   .graph-toolbar { flex-wrap: wrap; gap: 7px; padding: 9px 11px; }
-  .graph-controls { width: 100%; justify-content: space-between; }
+  .graph-controls { width: 100%; justify-content: space-between; flex-wrap: wrap; }
 }
 @media (pointer: coarse) {
   .pointing-hint { display: none; }
   .touch-hint { display: inline; }
-  .zoom button { min-width: 44px; min-height: 44px; }
+  :is(.zoom, .view-switch) button { min-width: 44px; min-height: 44px; }
   #zoom-reset, #hide-branch, .branch-levels input, .legend-toggle { min-height: 44px; }
   .network-fit { width: 44px; height: 44px; }
 }
@@ -308,6 +321,8 @@ button:disabled { cursor: default; opacity: .45; }
   .legend-line { width: 12px; }
 }
 @media (max-width: 350px) {
+  .zoom #zoom-value { min-width: 42px; }
+  #zoom-reset { padding-inline: 6px; }
   .topbar-help { width: 42px; padding-inline: 0; }
   .topbar-help span {
     position: absolute; width: 1px; height: 1px; overflow: hidden;

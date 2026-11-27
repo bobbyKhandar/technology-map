@@ -29,6 +29,9 @@ let loadSequence = 0;
 let searchTimer;
 let searchRequest;
 let renderedQuery = "";
+let spatialGraph;
+let graphView = "2d";
+let viewRequest = 0;
 
 function element(tag, className, label) {
   const item = document.createElement(tag);
@@ -261,7 +264,7 @@ function drawGraph() {
   if (nodeButtons.size && expanded !== expandedNetwork) resetView();
   expandedNetwork = expanded;
   viewport.classList.toggle("is-expanded", expandedNetwork);
-  $("fit-graph").hidden = !expandedNetwork;
+  $("fit-graph").hidden = graphView === "2d" && !expandedNetwork;
   $("dependency-toggle").setAttribute("aria-pressed", String(showDependencies()));
   for (const topic of [...graph.children, ...graph.descendants]) {
     if (!openParents.has(topic.parentId)) continue;
@@ -300,6 +303,20 @@ function measureGraph() {
       button.style.setProperty("--x", x + "px");
       button.style.setProperty("--y", y + "px");
       nodePositions.set(id, { x, y, radius: Number(button.dataset.radius) });
+    }
+    if (graphView === "3d") {
+      const nodes = [graph.focus, ...displayedTopics].map((topic) => ({
+        ...nodePositions.get(topic.id),
+        id: topic.id,
+        parentId: topic.parentId,
+        button: nodeButtons.get(topic.id),
+        color: topic.id === graph.focus.id ? "#b6a4ff" : networkColors[topicFamily(topic.id)] ?? "#a7b3d5",
+      }));
+      const branches = nodes.slice(1).map((node) => ({
+        sourceId: node.parentId, targetId: node.id, color: node.color,
+      }));
+      const dependencies = graph.visibleDependencies.map((edge) => ({ ...edge, color: "#f4c185" }));
+      spatialGraph.setGraph(nodes, { branches, dependencies }, width, height, graph.focus.id);
     }
   }
   const ratio = Math.min(devicePixelRatio || 1, 2);
@@ -355,6 +372,11 @@ function drawConnections() {
 }
 
 function fitNetwork() {
+  if (graphView === "3d") {
+    spatialGraph.fit();
+    queueFrame();
+    return;
+  }
   if (!nodePositions.size) return;
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const node of nodePositions.values()) {
@@ -374,23 +396,27 @@ function queueFrame() {
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
-    const { x, y, scale } = view;
-    surface.style.transform = "translate3d(" + x + "px, " + y + "px, 0) scale(" + scale + ")";
+    const spatial = graphView === "3d";
+    const { x, y } = view;
+    const scale = spatial ? spatialGraph.scale : view.scale;
+    surface.style.transform = spatial ? "none" : "translate3d(" + x + "px, " + y + "px, 0) scale(" + scale + ")";
     viewport.classList.toggle("is-distant", scale < .82);
     viewport.classList.toggle("show-detail-labels", scale >= 1.35);
     const grid = Math.max(12, 28 * scale);
-    viewport.style.backgroundSize = grid + "px " + grid + "px";
-    viewport.style.backgroundPosition = (x % grid) + "px " + (y % grid) + "px";
+    viewport.style.backgroundSize = spatial ? "" : grid + "px " + grid + "px";
+    viewport.style.backgroundPosition = spatial ? "" : (x % grid) + "px " + (y % grid) + "px";
     const label = Math.round(scale * 100) + "%";
     if ($("zoom-value").textContent !== label) $("zoom-value").textContent = label;
-    $("zoom-out").disabled = scale <= minZoom();
+    $("zoom-out").disabled = spatial ? spatialGraph.atMinimumZoom : scale <= minZoom();
     $("zoom-in").disabled = scale >= maxZoom;
-    drawConnections();
+    if (spatial) spatialGraph.render(selectedId, showDependencies());
+    else drawConnections();
   });
 }
 
 function resetView() {
-  view = { x: 0, y: 0, scale: 1 };
+  if (graphView === "3d") spatialGraph.reset();
+  else view = { x: 0, y: 0, scale: 1 };
   queueFrame();
 }
 
@@ -406,7 +432,63 @@ function placeView(before, after, requestedScale) {
 }
 
 function zoomBy(factor, point = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 }) {
-  placeView(point, point, view.scale * factor);
+  if (graphView === "3d") {
+    spatialGraph.zoom(factor);
+    queueFrame();
+  } else placeView(point, point, view.scale * factor);
+}
+
+function setViewStatus(message = "") {
+  $("view-status").textContent = message;
+  $("view-status").hidden = !message;
+}
+
+function applyGraphView(mode) {
+  graphView = mode;
+  const spatial = mode === "3d";
+  $("view-2d").setAttribute("aria-pressed", String(!spatial));
+  $("view-3d").setAttribute("aria-pressed", String(spatial));
+  viewport.classList.toggle("is-3d", spatial);
+  $("view-hint").classList.toggle("is-3d", spatial);
+  $("orbit-hint").hidden = !spatial;
+  $("fit-graph").hidden = !spatial && !expandedNetwork;
+  $("graph-gestures").textContent = spatial
+    ? "Drag to rotate, Shift-drag or use two fingers to pan, and scroll or pinch to zoom. Use arrow keys to rotate, plus and minus to zoom, and Home to reset."
+    : "Drag to pan and pinch to zoom. With the map focused, use arrow keys to pan, plus and minus to zoom, and Home to reset.";
+  canvas.hidden = spatial;
+  if (spatialGraph) spatialGraph.canvas.hidden = !spatial;
+  measureGraph();
+}
+
+async function chooseGraphView(mode) {
+  const request = ++viewRequest;
+  setViewStatus();
+  if (mode === "2d") {
+    applyGraphView(mode);
+    return;
+  }
+  if (graphView === "3d") return;
+  if (!spatialGraph) {
+    setViewStatus("Loading 3D view…");
+    try {
+      const { createSpatialGraph } = await import("./map-3d.js");
+      if (request !== viewRequest) return;
+      spatialGraph = createSpatialGraph(viewport, () => {
+        const wasSpatial = graphView === "3d";
+        spatialGraph.dispose();
+        spatialGraph = undefined;
+        if (wasSpatial) {
+          applyGraphView("2d");
+          setViewStatus("3D lost its graphics connection. You can retry or stay in 2D.");
+        }
+      });
+    } catch {
+      if (request === viewRequest) setViewStatus("3D is unavailable on this browser. You can continue in 2D.");
+      return;
+    }
+  }
+  setViewStatus();
+  applyGraphView(mode);
 }
 
 function enableMapControls() {
@@ -415,6 +497,7 @@ function enableMapControls() {
   let bounds;
   let suppressClick = false;
   let tappedNode;
+  let panSpatial;
 
   function localPoint(event) {
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
@@ -453,6 +536,7 @@ function enableMapControls() {
       bounds = viewport.getBoundingClientRect();
       startingPoint = localPoint(event);
       suppressClick = false;
+      panSpatial = event.shiftKey;
       tappedNode = event.pointerType === "touch" ? event.target.closest(".node") : null;
     }
     pointers.set(event.pointerId, localPoint(event));
@@ -469,9 +553,16 @@ function enableMapControls() {
       startPanning();
       before = startingPoint;
     }
-    const scale = before.distance > 0 && after.distance > 0
-      ? view.scale * after.distance / before.distance : view.scale;
-    placeView(before, after, scale);
+    const pinching = before.distance > 0 && after.distance > 0;
+    const factor = pinching ? after.distance / before.distance : 1;
+    if (graphView === "3d") {
+      const dx = after.x - before.x;
+      const dy = after.y - before.y;
+      if (pinching) spatialGraph.zoom(factor);
+      if (pinching || panSpatial) spatialGraph.pan(dx, dy);
+      else spatialGraph.rotate(dx, dy);
+      queueFrame();
+    } else placeView(before, after, view.scale * factor);
   });
   window.addEventListener("pointerup", endPointer);
   window.addEventListener("pointercancel", endPointer);
@@ -489,7 +580,7 @@ function enableMapControls() {
   }, true);
 
   viewport.addEventListener("wheel", (event) => {
-    if (!event.ctrlKey && !event.metaKey) return;
+    if (graphView === "2d" && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     bounds = viewport.getBoundingClientRect();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
@@ -501,8 +592,13 @@ function enableMapControls() {
     if (event.target !== viewport || event.ctrlKey || event.metaKey || event.altKey) return;
     const direction = directions[event.key];
     if (direction) {
-      view.x += direction[0];
-      view.y += direction[1];
+      if (graphView === "3d") {
+        if (event.shiftKey) spatialGraph.pan(...direction);
+        else spatialGraph.rotate(...direction);
+      } else {
+        view.x += direction[0];
+        view.y += direction[1];
+      }
       queueFrame();
     } else if (event.key === "+" || event.key === "=") zoomBy(1.25);
     else if (event.key === "-") zoomBy(.8);
@@ -521,8 +617,11 @@ function enableMapControls() {
     const dy = rect.top < stage.top + 8 ? stage.top + 8 - rect.top
       : rect.bottom > stage.bottom - 8 ? stage.bottom - 8 - rect.bottom : 0;
     if (!dx && !dy) return;
-    view.x += dx;
-    view.y += dy;
+    if (graphView === "3d") spatialGraph.center(node.dataset.focusKey);
+    else {
+      view.x += dx;
+      view.y += dy;
+    }
     queueFrame();
   });
 
@@ -628,6 +727,7 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
     if (push && urlFocus() !== id) history.pushState(null, "", topicHref(id));
     if (previousId !== id) {
       collapsedBranches.clear();
+      if (graphView === "3d") view = { x: 0, y: 0, scale: 1 };
       resetView();
       $("branch-levels").value = levelsFor(id);
     }
@@ -742,6 +842,8 @@ window.addEventListener("focus", () => {
 });
 $("refresh").addEventListener("click", () => load(urlFocus(), { quiet: true }));
 $("fit-graph").addEventListener("click", fitNetwork);
+$("view-2d").addEventListener("click", () => chooseGraphView("2d"));
+$("view-3d").addEventListener("click", () => chooseGraphView("3d"));
 $("dependency-toggle").addEventListener("click", (event) => {
   dependencyOverlay = !showDependencies();
   event.currentTarget.setAttribute("aria-pressed", String(dependencyOverlay));

@@ -382,6 +382,7 @@ export function createWorker(assets) {
         "/": [assets.html, "text/html"],
         "/map.css": [assets.style, "text/css"],
         "/map.js": [assets.script, "text/javascript"],
+        "/map-3d.js": [assets.spatialScript, "text/javascript"],
         "/manrope.woff2": [font, "font/woff2"],
       }[url.pathname];
       if (asset?.[0] !== undefined) {

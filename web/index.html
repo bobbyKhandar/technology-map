@@ -65,7 +65,7 @@
       <div class="workspace-heading">
         <div>
           <h1 id="heading" tabindex="-1">Overview</h1>
-          <p id="view-hint"><span class="pointing-hint">Select a node to explore the map.</span><span class="touch-hint">Drag to pan, pinch to zoom, or tap a node.</span></p>
+          <p id="view-hint"><span class="pointing-hint">Select a node to explore the map.</span><span class="touch-hint">Drag to pan, pinch to zoom, or tap a node.</span><span id="orbit-hint" hidden>Drag to rotate. Pinch or scroll to zoom.</span></p>
         </div>
         <button type="button" class="button button-outline compact" id="refresh" title="Refresh map" aria-label="Refresh map">
           <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>
@@ -84,6 +84,10 @@
               Levels <input id="branch-levels" type="number" min="1" step="1" value="1" required inputmode="numeric" aria-label="Levels to explore">
             </label>
             <div class="graph-controls">
+              <div class="view-switch" role="group" aria-label="Graph view">
+                <button type="button" id="view-2d" aria-pressed="true">2D</button>
+                <button type="button" id="view-3d" aria-pressed="false">3D</button>
+              </div>
               <div class="zoom" role="group" aria-label="Graph zoom">
                 <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#icon-minus"/></svg></button>
                 <span id="zoom-value">100%</span>
@@ -92,6 +96,7 @@
               <button type="button" class="button button-outline" id="zoom-reset">Reset view</button>
             </div>
           </div>
+          <p class="view-status" id="view-status" role="status" hidden></p>
           <p class="visually-hidden" id="graph-gestures">Drag to pan and pinch to zoom. With the map focused, use arrow keys to pan, plus and minus to zoom, and Home to reset.</p>
           <div class="graph-viewport" id="viewport" role="group" aria-label="Map canvas" aria-describedby="graph-gestures" tabindex="0">
             <canvas id="connections" aria-hidden="true"></canvas>
