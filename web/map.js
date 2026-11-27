@@ -16,7 +16,7 @@ let view = { x: 0, y: 0, scale: 1 };
 let frame = 0;
 let nodePositions = new Map();
 let displayedTopics = [];
-let branchLevels = 2;
+let preferredLevels;
 let graph;
 let overview;
 let selectedId;
@@ -34,6 +34,7 @@ function element(tag, className, label) {
 
 const topicHref = (id) => id === root ? "/" : "/?focus=" + encodeURIComponent(id);
 const urlFocus = () => new URL(location.href).searchParams.get("focus") ?? root;
+const levelsFor = (id) => preferredLevels ?? (id === root ? 1 : 2);
 
 function topicLink(topic, className, label = topic.name) {
   const link = element("a", className, label);
@@ -529,7 +530,7 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
   if (!quiet) setStatus(graph ? "Loading topic…" : "Loading the map…");
   try {
     const [next, currentOverview] = await Promise.all([
-      readGraph(id, id === root ? 1 : branchLevels),
+      readGraph(id, levelsFor(id)),
       id === root ? null : (!overview || quiet) ? readGraph(root) : overview,
     ]);
     if (sequence !== loadSequence) return;
@@ -544,6 +545,7 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
     if (previousId !== id) {
       collapsedBranches.clear();
       resetView();
+      $("branch-levels").value = levelsFor(id);
     }
     if (collapseTopic) collapsedBranches.add(collapseTopic);
     document.title = (id === root ? "" : next.focus.name + " · ") + "Technology Map";
@@ -658,12 +660,13 @@ $("refresh").addEventListener("click", () => load(urlFocus(), { quiet: true }));
 $("branch-levels").addEventListener("change", (event) => {
   const input = event.currentTarget;
   const levels = input.valueAsNumber;
+  const focusId = graph?.focus.id ?? urlFocus();
   if (!Number.isSafeInteger(levels) || levels < 1) {
-    input.value = branchLevels;
+    input.value = levelsFor(focusId);
     return;
   }
-  branchLevels = levels;
-  if (graph && graph.focus.id !== root) load(graph.focus.id, { quiet: true });
+  preferredLevels = levels;
+  load(focusId, { quiet: true });
 });
 enableMapControls();
 new ResizeObserver(measureGraph).observe(viewport);
