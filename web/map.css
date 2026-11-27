@@ -129,6 +129,10 @@ button:disabled { cursor: default; opacity: .45; }
 .breadcrumbs a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .breadcrumbs [aria-current] { color: var(--ink); font-weight: 750; }
 .crumb-divider { width: 1px; height: 12px; background: #a09eb3; transform: rotate(22deg); }
+.branch-navigation { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.branch-navigation .breadcrumbs { flex: 1; min-width: 0; flex-wrap: nowrap; white-space: nowrap; margin: 0; padding: 8px 3px 7px; overflow-x: auto; scrollbar-width: thin; }
+.branch-navigation .crumb-divider, #hide-branch { flex-shrink: 0; }
+#hide-branch { min-height: 36px; }
 .workspace-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin: 0 0 24px; }
 .workspace-heading h1 { margin: 0; font-size: 2.5rem; font-weight: 800; line-height: 1.08; letter-spacing: -.038em; overflow-wrap: anywhere; }
 #view-hint { margin: 8px 0 0; color: var(--muted); line-height: 1.5; }
@@ -146,6 +150,8 @@ button:disabled { cursor: default; opacity: .45; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .legend-line { width: 18px; border-top: 2px solid #85839e; }
 .legend-line.dependency { border-color: #957042; border-top-style: dashed; }
+.branch-levels { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .875rem; }
+.branch-levels input { width: 56px; min-height: 36px; padding: 4px 5px 4px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: var(--paper); }
 .graph-controls { display: flex; align-items: center; gap: 8px; }
 .zoom { display: flex; flex: 0 0 auto; align-items: center; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
 .zoom button {
@@ -263,7 +269,7 @@ button:disabled { cursor: default; opacity: .45; }
   .pointing-hint { display: none; }
   .touch-hint { display: inline; }
   .zoom button { min-width: 44px; min-height: 44px; }
-  #zoom-reset { min-height: 44px; }
+  #zoom-reset, #hide-branch, .branch-levels input { min-height: 44px; }
 }
 @media (max-width: 410px) {
   .workspace { padding-inline: 12px; }

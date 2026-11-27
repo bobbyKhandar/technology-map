@@ -1,7 +1,6 @@
 import { seedRevision, movedBranches, seedTopics, seedDependencies } from "./seed.js";
 
 const ROOT = "software-engineering";
-const ORDER = "position, name COLLATE NOCASE, id";
 const VERSION = "2026-07-28";
 
 class GraphError extends Error {
@@ -66,17 +65,37 @@ const starterTopics = seedTopics.map(([id, parent, name, description, links = []
 }));
 const hasRootParent = (topic) => !topic.parent || topic.parent === ROOT;
 const starterRoots = JSON.stringify(starterTopics.filter(hasRootParent));
-const starterDescendants = JSON.stringify(starterTopics.filter((topic) => !hasRootParent(topic)));
 const seedCatalog = JSON.stringify(starterTopics);
 const legacyBranches = starterTopics.filter((topic) => movedBranches.includes(topic.id));
-const insertStarterTopics = `INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description, resources, position)
-  SELECT ?1, json_extract(seed.value, '$.id'), COALESCE(parent.id, json_extract(seed.value, '$.parent')),
-    json_extract(seed.value, '$.name'), json_extract(seed.value, '$.normalizedName'),
-    json_extract(seed.value, '$.description'), json_extract(seed.value, '$.resources'), json_extract(seed.value, '$.position')
-  FROM json_each(?2) AS seed
-  LEFT JOIN graph_topics AS parent ON parent.owner_id = ?1 AND parent.parent_id = ?3
-    AND parent.normalized_name = json_extract(seed.value, '$.parentName')
+const resolveCatalog = `WITH RECURSIVE catalog AS MATERIALIZED (
+    SELECT json_extract(value, '$.id') AS id, json_extract(value, '$.parent') AS parent_id,
+      json_extract(value, '$.name') AS name, json_extract(value, '$.normalizedName') AS normalized_name,
+      json_extract(value, '$.description') AS description, json_extract(value, '$.resources') AS resources,
+      json_extract(value, '$.position') AS position
+    FROM json_each(?2)
+  ), resolved(seed_id, saved_id, parent_id) AS (
+    SELECT id, id, NULL FROM catalog WHERE parent_id IS NULL
+    UNION ALL
+    SELECT child.id, COALESCE(original.id, existing.id, child.id), parent.saved_id
+    FROM resolved AS parent JOIN catalog AS child ON child.parent_id = parent.seed_id
+    LEFT JOIN graph_topics AS original ON original.owner_id = ?1 AND original.id = child.id
+    LEFT JOIN graph_topics AS existing ON existing.owner_id = ?1
+      AND existing.parent_id = parent.saved_id AND existing.normalized_name = child.normalized_name
+  )`;
+const insertStarterTopics = `${resolveCatalog}
+  INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description, resources, position)
+  SELECT ?1, resolved.saved_id, resolved.parent_id, catalog.name, catalog.normalized_name,
+    catalog.description, catalog.resources, catalog.position
+  FROM resolved JOIN catalog ON catalog.id = resolved.seed_id
   WHERE true ON CONFLICT DO NOTHING`;
+
+const subtree = `WITH RECURSIVE visible(owner_id, id, depth) AS (
+  SELECT owner_id, id, 0 FROM graph_topics WHERE owner_id = ?1 AND id = ?2
+  UNION ALL
+  SELECT child.owner_id, child.id, parent.depth + 1
+  FROM visible AS parent JOIN graph_topics AS child ON child.owner_id = parent.owner_id AND child.parent_id = parent.id
+  WHERE parent.depth < ?3
+)`;
 
 class GraphStore {
   constructor(db, owner) {
@@ -94,7 +113,7 @@ class GraphStore {
     if (status?.content_revision >= seedRevision) return;
 
     await this.db.batch([
-      this.query(insertStarterTopics, starterRoots, ROOT),
+      this.query(insertStarterTopics, starterRoots),
       // If a user already named a branch, keep it and place the legacy catalog inside it.
       ...legacyBranches.map((topic) => this.query(`WITH RECURSIVE destinations(id, depth) AS (
           SELECT id, 0 FROM graph_topics WHERE owner_id = ?1 AND parent_id = ?2 AND normalized_name = ?3
@@ -108,23 +127,13 @@ class GraphStore {
         WHERE owner_id = ?1 AND id = ?5
           AND parent_id <> (SELECT id FROM destinations ORDER BY depth DESC LIMIT 1)`,
       ROOT, topic.parentName, topic.normalizedName, topic.id, topic.position)),
-      this.query(insertStarterTopics, starterDescendants, ROOT),
-      // Use the saved ID if a user already created a topic at the same path.
-      this.query(`WITH topic_ids AS MATERIALIZED (
-          SELECT json_extract(catalog.value, '$.id') AS seed_id, topic.id AS saved_id
-          FROM json_each(?2) AS catalog
-          JOIN graph_topics AS topic ON topic.owner_id = ?1 AND (
-            topic.id = json_extract(catalog.value, '$.id') OR (
-              topic.parent_id = json_extract(catalog.value, '$.parent') AND
-              topic.normalized_name = json_extract(catalog.value, '$.normalizedName')
-            )
-          )
-        )
+      this.query(insertStarterTopics, seedCatalog),
+      this.query(`${resolveCatalog}
         INSERT INTO graph_dependencies (owner_id, source_id, target_id)
         SELECT ?1, source.saved_id, target.saved_id
         FROM json_each(?3) AS link
-        JOIN topic_ids AS source ON source.seed_id = json_extract(link.value, '$[0]')
-        JOIN topic_ids AS target ON target.seed_id = json_extract(link.value, '$[1]')
+        JOIN resolved AS source ON source.seed_id = json_extract(link.value, '$[0]')
+        JOIN resolved AS target ON target.seed_id = json_extract(link.value, '$[1]')
         WHERE source.saved_id <> target.saved_id
         ON CONFLICT DO NOTHING`, seedCatalog, JSON.stringify(seedDependencies)),
       this.query(`INSERT INTO graph_seed (owner_id, content_revision) VALUES (?, ?)
@@ -143,28 +152,33 @@ class GraphStore {
     SELECT id, name FROM lineage ORDER BY depth DESC`, id);
   }
 
-  async branch(id) {
-    const [focusResult, crumbs, children, relations, visibleEdges] = await this.db.batch([
+  async branch(id, levels = 1) {
+    const [focusResult, crumbs, branches, relations, visibleEdges] = await this.db.batch([
       this.query(`SELECT ${topicColumns} FROM graph_topics t WHERE t.owner_id = ? AND t.id = ?`, id),
       this.ancestors(id),
-      this.query(`SELECT ${topicColumns} FROM graph_topics t WHERE t.owner_id = ? AND t.parent_id = ?
-        ORDER BY ${ORDER}`, id),
+      this.query(`${subtree}
+        SELECT ${topicColumns}, visible.depth FROM visible
+        JOIN graph_topics t ON t.owner_id = visible.owner_id AND t.id = visible.id
+        WHERE visible.depth > 0
+        ORDER BY visible.depth, t.position, t.name COLLATE NOCASE, t.id`, id, levels),
       this.query(`SELECT ${topicColumns}, CASE WHEN d.source_id = ?2 THEN 'dependency' ELSE 'dependent' END AS direction
         FROM graph_dependencies d
         JOIN graph_topics t ON t.owner_id = d.owner_id AND t.id = CASE WHEN d.source_id = ?2 THEN d.target_id ELSE d.source_id END
         WHERE d.owner_id = ?1 AND (d.source_id = ?2 OR d.target_id = ?2)
         ORDER BY t.name COLLATE NOCASE, t.id`, id),
-      this.query(`WITH visible AS (SELECT id FROM graph_topics WHERE owner_id = ?1 AND (parent_id = ?2 OR id = ?2))
+      this.query(`${subtree}
         SELECT source_id AS sourceId, target_id AS targetId FROM graph_dependencies
-        WHERE owner_id = ?1 AND source_id IN visible AND target_id IN visible
-        ORDER BY source_id, target_id`, id),
+        WHERE owner_id = ?1 AND source_id IN (SELECT id FROM visible) AND target_id IN (SELECT id FROM visible)
+        ORDER BY source_id, target_id`, id, levels),
     ]);
     const row = focusResult.results[0];
     if (!row) throw new GraphError("Topic not found. Search the map for the correct topic.", 404);
     return {
       focus: readTopic(row),
       breadcrumbs: crumbs.results,
-      children: children.results.map(readTopic),
+      children: branches.results.filter((topic) => topic.depth === 1).map(readTopic),
+      descendants: branches.results.filter((topic) => topic.depth > 1)
+        .map((topic) => ({ ...readTopic(topic), depth: topic.depth })),
       dependencies: relations.results.filter((row) => row.direction === "dependency").map(readTopic),
       dependents: relations.results.filter((row) => row.direction === "dependent").map(readTopic),
       visibleDependencies: visibleEdges.results,
@@ -390,7 +404,9 @@ export function createWorker(assets) {
         if (url.pathname === "/api/search") {
           return json(await store.search(text(url.searchParams.get("q") ?? "", "Query", 120, { optional: true })));
         }
-        return json(await store.branch(text(url.searchParams.get("focus") ?? ROOT, "Focus ID", 128)));
+        const levels = Number(url.searchParams.get("levels") ?? 1);
+        if (!Number.isSafeInteger(levels) || levels < 1) throw new GraphError("Levels must be a positive whole number.");
+        return json(await store.branch(text(url.searchParams.get("focus") ?? ROOT, "Focus ID", 128), levels));
       } catch (error) {
         if (error instanceof GraphError) return json({ error: error.message }, error.status);
         console.error("Technology Map request failed", error);

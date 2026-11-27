@@ -58,7 +58,10 @@
     </aside>
 
     <main class="workspace">
-      <nav class="breadcrumbs" id="breadcrumbs" aria-label="Breadcrumb"></nav>
+      <div class="branch-navigation" id="branch-navigation" hidden>
+        <nav class="breadcrumbs" id="breadcrumbs" aria-label="Breadcrumb"></nav>
+        <a class="button button-outline" id="hide-branch" href="/">Hide branch</a>
+      </div>
       <div class="workspace-heading">
         <div>
           <h1 id="heading" tabindex="-1">Overview</h1>
@@ -77,6 +80,9 @@
               <span><i class="legend-line" aria-hidden="true"></i> Branch</span>
               <span><i class="legend-line dependency" aria-hidden="true"></i> Dependency</span>
             </div>
+            <label class="branch-levels" for="branch-levels">
+              Levels <input id="branch-levels" type="number" min="1" step="1" value="2" required inputmode="numeric" aria-label="Levels to explore">
+            </label>
             <div class="graph-controls">
               <div class="zoom" role="group" aria-label="Graph zoom">
                 <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#icon-minus"/></svg></button>

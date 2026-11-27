@@ -142,6 +142,72 @@ test("the overview and nested branches can grow past their starter breadth and d
   assert.deepEqual(path, ["Software Engineering", "Branch 1", "Child 1", "Third level", "Fourth level", "Fifth level", "Sixth level"]);
 });
 
+test("the catalog supplies deep concept paths while loading one level at a time", async () => {
+  const { request } = await fixture();
+  const read = async (id) => (await request("/api/graph?focus=" + id)).json();
+  const overview = await read("software-engineering");
+  assert.deepEqual(overview.children.map((item) => item.id), [
+    "programming", "system-design", "data-storage", "quality-delivery",
+  ]);
+  const eventLoop = await read("event-loop");
+  assert.ok(eventLoop.children.some((topic) => topic.id === "task-scheduling"));
+  assert.ok(!eventLoop.children.some((topic) => topic.id === "promise-reactions"));
+  const reactions = await read("promise-reactions");
+  assert.deepEqual(reactions.breadcrumbs.map((topic) => topic.id), [
+    "software-engineering", "programming", "frontend", "web-fundamentals", "javascript",
+    "js-execution-model", "event-loop", "task-scheduling", "microtasks", "promise-reactions",
+  ]);
+  for (const id of ["retry-budgets", "leftmost-prefix", "rollback-triggers"]) {
+    const branch = await read(id);
+    assert.equal(branch.focus.id, id);
+    assert.ok(branch.breadcrumbs.length >= 7);
+  }
+});
+
+test("branch reads reveal only the requested number of descendant levels", async () => {
+  const { request, call } = await fixture();
+  const add = async (parentId, name) => (await call("add_topic", { parentId, name })).structuredContent.topic;
+  const parent = await add("software-engineering", "Reveal parent");
+  const child = await add(parent.id, "Reveal child");
+  const grandchild = await add(child.id, "Reveal grandchild");
+  const greatGrandchild = await add(grandchild.id, "Reveal great-grandchild");
+  await call("add_dependency", { sourceId: grandchild.id, targetId: child.id });
+
+  const read = async (levels) => (await request("/api/graph?focus=" + parent.id + "&levels=" + levels)).json();
+  assert.deepEqual((await read(1)).descendants, []);
+  const limited = await read(2);
+  assert.deepEqual(limited.children.map((item) => item.id), [child.id]);
+  assert.deepEqual(limited.descendants.map((item) => [item.id, item.depth]), [[grandchild.id, 2]]);
+  assert.deepEqual(limited.visibleDependencies, [{ sourceId: grandchild.id, targetId: child.id }]);
+  assert.equal((await read(3)).descendants.at(-1).id, greatGrandchild.id);
+  assert.equal((await request("/api/graph?levels=0")).status, 400);
+});
+
+test("the depth update follows saved IDs for matching concepts at multiple levels", async () => {
+  const { request, DB } = await fixture();
+  const saved = [
+    ["software-engineering", null, "Software Engineering"],
+    ["programming", "software-engineering", "Programming"],
+    ["frontend", "programming", "Frontend"],
+    ["web-fundamentals", "frontend", "Web Fundamentals"],
+    ["javascript", "web-fundamentals", "JavaScript"],
+    ["owner-execution", "javascript", "Execution Model"],
+    ["owner-event-loop", "owner-execution", "Event Loop"],
+  ];
+  await DB.batch([
+    ...saved.map(([id, parent, name]) => DB.prepare(
+      "INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind("owner", id, parent, name, name.toLowerCase(), "My saved notes")),
+    DB.prepare("INSERT INTO graph_seed (owner_id, content_revision) VALUES (?, ?)").bind("owner", 4),
+  ]);
+  const response = await request("/api/graph?focus=promise-reactions");
+  assert.equal(response.status, 200);
+  const path = (await response.json()).breadcrumbs.map((topic) => topic.id);
+  assert.deepEqual(path.slice(5, 7), ["owner-execution", "owner-event-loop"]);
+  const savedTopic = await (await request("/api/graph?focus=owner-event-loop")).json();
+  assert.equal(savedTopic.focus.description, "My saved notes");
+});
+
 test("MCP topic and dependency edits persist to the browser API and are idempotent", async () => {
   const { request, call } = await fixture();
   const args = { parentId: "frontend-frameworks", name: "Astro" };
