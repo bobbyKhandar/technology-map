@@ -300,6 +300,7 @@ async function mcp(request, env, owner, origin) {
 }
 
 export function createWorker(assets) {
+  const font = assets.font && Uint8Array.from(atob(assets.font), (character) => character.charCodeAt(0));
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -317,10 +318,12 @@ export function createWorker(assets) {
         "/": [assets.html, "text/html"],
         "/map.css": [assets.style, "text/css"],
         "/map.js": [assets.script, "text/javascript"],
+        "/manrope.woff2": [font, "font/woff2"],
       }[url.pathname];
-      if (asset) {
-        return new Response(request.method === "HEAD" ? null : asset[0], { headers: {
-          "Content-Type": asset[1] + "; charset=utf-8",
+      if (asset?.[0] !== undefined) {
+        const [body, type] = asset;
+        return new Response(request.method === "HEAD" ? null : body, { headers: {
+          "Content-Type": type.startsWith("text/") ? type + "; charset=utf-8" : type,
           "Cache-Control": "no-cache",
           "X-Content-Type-Options": "nosniff",
           "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'",

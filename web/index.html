@@ -3,33 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0c1220">
+  <meta name="theme-color" content="#f6f7fb">
   <title>Technology Map</title>
   <link rel="stylesheet" href="/map.css">
   <script type="module" src="/map.js"></script>
 </head>
 <body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-map" viewBox="0 0 24 24"><path d="M10 11 6 6m8 5 4-5m-6 9v4"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="12" cy="12" r="2.8"/><circle cx="12" cy="20" r="2"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="icon-overview" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="icon-frontend" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-13 3-2 2 2 2m8-4 2 2-2 2"/></symbol>
+    <symbol id="icon-backend" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h2m-2 10h2"/></symbol>
+    <symbol id="icon-data" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+    <symbol id="icon-devops" viewBox="0 0 24 24"><path d="M7 8h10a4 4 0 0 1 0 8h-3M7 8a4 4 0 1 0 0 8h2"/><circle cx="12" cy="16" r="2"/><path d="M7 5v6"/></symbol>
+    <symbol id="icon-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m0-3c6 0 12-2 12-6"/></symbol>
+    <symbol id="icon-topic" viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9z"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M5 18v3l4-3h9a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v9a3 3 0 0 0 2 3Z"/><path d="M8 10h8m-8 4h4"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1.7 7.6M20 5v5h-5"/></symbol>
+    <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M6 12h12m-6-6v12"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+
   <header class="topbar">
     <a class="brand" href="/" data-topic="software-engineering" aria-label="Technology Map home">
-      <span class="brand-mark" aria-hidden="true">◈</span>
+      <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#icon-map"/></svg></span>
       <span>Technology Map</span>
     </a>
     <div class="search" id="search-box">
       <label class="visually-hidden" for="search">Search topics</label>
-      <span class="search-icon" aria-hidden="true"></span>
+      <svg class="icon search-icon" aria-hidden="true"><use href="#icon-search"/></svg>
       <input type="search" id="search" placeholder="Search technologies…" maxlength="120" autocomplete="off" aria-controls="search-results">
       <kbd class="search-key" aria-hidden="true">/</kbd>
       <div id="search-results" class="search-results" hidden></div>
     </div>
-    <button id="help" class="button button-outline topbar-help" type="button">
-      <span aria-hidden="true">✧</span> <span class="help-label">Edit with ChatGPT</span>
+    <button id="help" class="button button-outline topbar-help" type="button" popovertarget="help-panel">
+      <svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+      <span>Edit with ChatGPT</span>
     </button>
   </header>
 
   <div class="shell">
     <aside class="sidebar" aria-label="Map navigation">
       <a class="side-link overview-link" href="/" data-topic="software-engineering" id="overview">
-        <span class="overview-icon" aria-hidden="true">⊞</span> Overview
+        <span class="overview-icon"><svg class="icon" aria-hidden="true"><use href="#icon-overview"/></svg></span>
+        Overview
       </a>
       <nav aria-labelledby="branches-heading">
         <h2 id="branches-heading">Branches</h2>
@@ -40,45 +59,52 @@
     <main class="workspace">
       <nav class="breadcrumbs" id="breadcrumbs" aria-label="Breadcrumb"></nav>
       <div class="workspace-heading">
-        <h1 id="heading" tabindex="-1">Technology Map</h1>
-        <button type="button" class="button button-outline compact" id="refresh" title="Refresh map" aria-label="Refresh map"><span aria-hidden="true">↻</span></button>
+        <div>
+          <h1 id="heading" tabindex="-1">Overview</h1>
+          <p id="view-hint">Select a topic to see what it depends on and where it’s used.</p>
+        </div>
+        <button type="button" class="button button-outline compact" id="refresh" title="Refresh map" aria-label="Refresh map">
+          <svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>
+        </button>
       </div>
       <p id="status" class="status" role="status">Loading the map…</p>
 
-      <section class="graph" aria-label="Technology graph" id="graph">
-        <div class="graph-toolbar">
-          <div class="legend" aria-label="Graph legend">
-            <span><i class="legend-line" aria-hidden="true"></i> Branch</span>
-            <span><i class="legend-line dependency" aria-hidden="true"></i> Dependency</span>
+      <div class="atlas">
+        <section class="graph" aria-label="Technology graph" id="graph">
+          <div class="graph-toolbar">
+            <div class="legend" aria-label="Graph legend">
+              <span><i class="legend-line" aria-hidden="true"></i> Branch</span>
+              <span><i class="legend-line dependency" aria-hidden="true"></i> Dependency</span>
+            </div>
+            <div class="zoom" aria-label="Graph zoom">
+              <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="#icon-minus"/></svg></button>
+              <button type="button" id="zoom-reset" title="Reset zoom" aria-label="Reset zoom">100%</button>
+              <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg></button>
+            </div>
           </div>
-          <div class="zoom" aria-label="Graph zoom">
-            <button type="button" id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
-            <button type="button" id="zoom-reset" title="Reset zoom" aria-label="Reset zoom">100%</button>
-            <button type="button" id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+          <div class="graph-viewport" id="viewport">
+            <div class="graph-surface" id="surface">
+              <canvas id="connections" aria-hidden="true"></canvas>
+              <div id="nodes" class="nodes"></div>
+            </div>
           </div>
-        </div>
-        <div class="graph-viewport" id="viewport">
-          <div class="graph-surface" id="surface">
-            <canvas id="connections" aria-hidden="true"></canvas>
-            <div id="nodes" class="nodes"></div>
-          </div>
-        </div>
-      </section>
-    </main>
+        </section>
 
-    <aside class="inspector" id="inspector" aria-label="Topic details">
-      <div id="details"></div>
-    </aside>
+        <aside class="inspector" id="inspector" aria-label="Topic details">
+          <div id="details"></div>
+        </aside>
+      </div>
+    </main>
   </div>
 
-  <dialog id="help-dialog" aria-labelledby="help-title">
-    <form method="dialog">
-      <button class="button button-outline compact dialog-close" aria-label="Close" type="submit">×</button>
-    </form>
+  <section id="help-panel" class="help-panel" popover aria-labelledby="help-title">
+    <button class="button button-outline compact help-close" aria-label="Close" type="button" popovertarget="help-panel" popovertargetaction="hide">
+      <svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg>
+    </button>
     <h2 id="help-title">Edit with ChatGPT</h2>
-    <p>Use the Technology Map plugin in ChatGPT and ask it to add a topic or dependency. Your changes are saved here.</p>
-    <div class="prompt-example" id="example">Add Astro under Frontend → Frameworks in Technology Map.</div>
+    <p>Connect Technology Map from <strong>Plugins › Personal › Created by you</strong>. Then ask it to add a topic or a dependency.</p>
+    <p class="prompt-example" id="example">Add Astro under Frontend → Frameworks in Technology Map.</p>
     <button type="button" class="button button-primary" id="copy-example">Copy example</button>
-  </dialog>
+  </section>
 </body>
 </html>

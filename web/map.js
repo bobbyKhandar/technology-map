@@ -1,8 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const root = "software-engineering";
-const palette = {
-  [root]: "#6de5cd", frontend: "#76a9ff", backend: "#b396f4", data: "#6de5cd", devops: "#f1b977",
-};
+const branchFamilies = new Set(["frontend", "backend", "data", "devops"]);
 const nodeButtons = new Map();
 let graph;
 let overview;
@@ -30,15 +28,39 @@ function topicLink(topic, className, label = topic.name) {
   return link;
 }
 
-function dot(color) {
-  const mark = element("span", "node-dot");
-  mark.style.setProperty("--topic-color", color);
-  mark.setAttribute("aria-hidden", "true");
+function topicIcon(topic) {
+  const name = topic.id === root ? "map"
+    : branchFamilies.has(topic.id) ? topic.id
+    : topic.hasChildren ? "branch" : "topic";
+  const family = branchFamilies.has(topic.id) ? topic.id : graph.breadcrumbs[1]?.id;
+  const mark = element("span", "topic-icon");
+  if (family) mark.dataset.family = family;
+  const namespace = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(namespace, "svg");
+  icon.setAttribute("class", "icon");
+  icon.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(namespace, "use");
+  use.setAttribute("href", "#icon-" + name);
+  icon.append(use);
+  mark.append(icon);
   return mark;
+}
+
+function replaceContent(container, ...items) {
+  const active = document.activeElement;
+  const key = container.contains(active) ? active.dataset.focusKey : undefined;
+  container.replaceChildren(...items);
+  if (!key) return;
+  const replacement = [...container.querySelectorAll("[data-focus-key]")]
+    .find((item) => item.dataset.focusKey === key);
+  replacement?.focus({ preventScroll: true });
 }
 
 async function read(path, signal) {
   const response = await fetch(path, { cache: "no-store", signal });
+  if (!response.headers.get("content-type")?.includes("application/json")) {
+    throw new Error("Reload the page to reconnect to the map.");
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "The map could not be loaded.");
   return data;
@@ -58,9 +80,10 @@ function setStatus(message = "", error = false) {
 function drawNavigation() {
   const branch = graph.breadcrumbs[1]?.id;
   const nav = $("branch-list");
-  nav.replaceChildren(...overview.children.map((topic) => {
+  replaceContent(nav, ...overview.children.map((topic) => {
     const link = topicLink(topic, "side-link");
-    link.prepend(dot(palette[topic.id] ?? palette[root]));
+    link.dataset.focusKey = topic.id;
+    link.prepend(topicIcon(topic));
     if (topic.id === graph.focus.id) link.setAttribute("aria-current", "page");
     else if (topic.id === branch) link.classList.add("is-active");
     return link;
@@ -69,25 +92,26 @@ function drawNavigation() {
   if (graph.focus.id === root) $("overview").setAttribute("aria-current", "page");
   else $("overview").removeAttribute("aria-current");
 
-  const crumbs = graph.breadcrumbs.flatMap((topic, index) => {
+  const crumbs = graph.focus.id === root ? [] : graph.breadcrumbs.flatMap((topic, index) => {
     const current = index === graph.breadcrumbs.length - 1;
-    const item = current ? element("span", "", topic.name) : topicLink(topic);
+    const item = current ? element("span", "", topic.name) : topicLink(topic, "", index === 0 ? "Overview" : topic.name);
+    item.dataset.focusKey = topic.id;
     if (current) item.setAttribute("aria-current", "page");
     if (!index) return [item];
-    const divider = element("span", "crumb-divider", "/");
+    const divider = element("span", "crumb-divider");
     divider.setAttribute("aria-hidden", "true");
     return [divider, item];
   });
-  $("breadcrumbs").replaceChildren(...crumbs);
+  replaceContent($("breadcrumbs"), ...crumbs);
 }
 
 function layout(count) {
   const small = [
-    [], [[50, 73]], [[24, 65], [76, 65]], [[24, 27], [76, 27], [50, 77]],
-    [[24, 27], [76, 27], [24, 75], [76, 75]],
+    [], [[50, 67]], [[25, 70], [75, 70]], [[25, 25], [75, 25], [50, 77]],
+    [[24, 25], [76, 25], [24, 76], [76, 76]],
   ];
   if (count < small.length) {
-    return { center: [50, count === 2 ? 39 : 51], children: small[count], extraHeight: 0 };
+    return { center: [50, count === 1 || count === 2 ? 39 : 51], children: small[count], extraHeight: 0 };
   }
   const rows = Math.ceil(count / 2);
   const height = Math.max(430, 172 + rows * 81);
@@ -101,18 +125,15 @@ function layout(count) {
   };
 }
 
-function colorFor(topic) {
-  return palette[topic.id] ?? palette[graph.breadcrumbs[1]?.id] ?? palette[root];
-}
-
 function makeNode(topic, [x, y], central = false) {
   const button = element("button", central ? "node central" : "node");
   button.type = "button";
   button.style.setProperty("--x", x + "%");
   button.style.setProperty("--y", y + "%");
-  const color = colorFor(topic);
-  button.style.setProperty("--topic-color", color);
-  button.append(dot(color), element("span", "", topic.name));
+  const family = branchFamilies.has(topic.id) ? topic.id : graph.breadcrumbs[1]?.id;
+  if (family) button.dataset.family = family;
+  button.dataset.focusKey = topic.id;
+  button.append(topicIcon(topic), element("span", "", topic.name));
   button.addEventListener("click", () => selectTopic(topic, true));
   nodeButtons.set(topic.id, button);
   return button;
@@ -132,7 +153,7 @@ function drawGraph() {
   nodeButtons.clear();
   const center = makeNode(graph.focus, placement.center, true);
   const children = graph.children.map((topic, i) => makeNode(topic, placement.children[i]));
-  $("nodes").replaceChildren(center, ...children);
+  replaceContent($("nodes"), center, ...children);
   applyZoom();
 }
 
@@ -159,11 +180,11 @@ function drawConnections() {
     return [from.x + dx * scale, from.y + dy * scale];
   }
 
-  function connect(from, to, dependency) {
+  function connect(from, to, dependency, selected = false) {
     const [x1, y1] = anchor(from, to);
     const [x2, y2] = anchor(to, from);
-    ctx.strokeStyle = dependency ? "#e5b177" : "#587b9b";
-    ctx.lineWidth = dependency ? 1.75 : 1.4;
+    ctx.strokeStyle = dependency ? "#957042" : selected ? "#6e5ac2" : "#9290ad";
+    ctx.lineWidth = dependency || selected ? 1.7 : 1.4;
     ctx.setLineDash(dependency ? [5, 5] : []);
     ctx.beginPath();
     ctx.moveTo(x1, y1);
@@ -182,12 +203,19 @@ function drawConnections() {
       ctx.lineTo(x2, y2);
       ctx.lineTo(x2 - 7 * Math.cos(tangent + .52), y2 - 7 * Math.sin(tangent + .52));
     } else {
-      ctx.lineTo(x2, y2);
+      const midY = (y1 + y2) / 2;
+      ctx.bezierCurveTo(x1, midY, x2, midY, x2, y2);
     }
     ctx.stroke();
+    if (!dependency) {
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath();
+      ctx.arc(x2, y2, 2.4, 0, 2 * Math.PI);
+      ctx.fill();
+    }
   }
 
-  for (const topic of graph.children) connect(center, positions.get(topic.id), false);
+  for (const topic of graph.children) connect(center, positions.get(topic.id), false, selectedId === topic.id);
   for (const edge of graph.visibleDependencies) {
     const from = positions.get(edge.sourceId);
     const to = positions.get(edge.targetId);
@@ -215,6 +243,7 @@ function detailList(title, links) {
   const list = element("ul", "detail-list");
   for (const link of links) {
     const item = element("li");
+    link.dataset.focusKey = title + "/" + link.getAttribute("href");
     item.append(link);
     list.append(item);
   }
@@ -225,11 +254,11 @@ function detailList(title, links) {
 function renderDetails(topic, full, loading = false) {
   const panel = $("details");
   const focused = topic.id === graph.focus.id;
-  const kind = element("span", "topic-kind");
-  kind.append(dot(colorFor(topic)), document.createTextNode(topic.id === root ? "Map root" : topic.hasChildren ? "Branch" : "Topic"));
-  const title = element("h2", "", topic.name);
+  const title = element("div", "inspector-heading");
+  title.append(topicIcon(topic), element("h2", "", topic.name));
   const description = topic.description && element("p", "", topic.description);
   const open = !focused && topicLink(topic, "button button-primary", topic.hasChildren ? "Explore branch" : "Open topic");
+  if (open) open.dataset.focusKey = "open/" + topic.id;
   const resources = detailList("Resources", topic.resources.map((resource) => {
     const link = element("a", "resource", resource.label);
     link.href = resource.url;
@@ -237,27 +266,29 @@ function renderDetails(topic, full, loading = false) {
     link.rel = "noopener noreferrer";
     return link;
   }));
-  const branch = detailList("Explore topics", (full?.children ?? []).map((child) => {
+  const branch = detailList(topic.id === root ? "Explore branches" : "Explore topics", (full?.children ?? []).map((child) => {
     const link = topicLink(child);
-    link.prepend(dot(colorFor(child)));
+    link.prepend(topicIcon(child));
     return link;
   }));
+  if (topic.id === root) branch?.classList.add("overview-branches");
   const dependencies = detailList("Depends on", (full?.dependencies ?? []).map((item) => topicLink(item)));
   const dependents = detailList("Used by", (full?.dependents ?? []).map((item) => topicLink(item)));
   const pending = loading && element("p", "", "Loading connections…");
   if (pending) pending.setAttribute("role", "status");
-  panel.replaceChildren(...[kind, title, description, open, pending, dependencies, dependents, branch, resources].filter(Boolean));
+  replaceContent(panel, ...[title, description, open, pending, dependencies, dependents, branch, resources].filter(Boolean));
 }
 
 let selectionSequence = 0;
 
-async function selectTopic(topic, fromGraph = false) {
+async function selectTopic(topic, fromGraph = false, quiet = false) {
   const sequence = ++selectionSequence;
   selectedId = topic.id;
   updateSelection();
+  drawConnections();
   const focused = graph.focus.id === topic.id;
-  renderDetails(topic, focused ? graph : null, !focused);
-  if (fromGraph && matchMedia("(max-width: 765px)").matches) {
+  if (focused || !quiet) renderDetails(topic, focused ? graph : null, !focused);
+  if (fromGraph && matchMedia("(max-width: 710px)").matches) {
     $("inspector").scrollIntoView({ block: "nearest" });
   }
   if (focused) return;
@@ -282,8 +313,11 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
     if (sequence !== loadSequence) return;
     const previousId = graph?.focus.id;
     const previousSelection = selectedId;
+    const nextOverview = currentOverview ?? next;
+    const redraw = !quiet || JSON.stringify(next) !== JSON.stringify(graph)
+      || JSON.stringify(nextOverview) !== JSON.stringify(overview);
     graph = next;
-    overview = currentOverview ?? next;
+    overview = nextOverview;
     if (push && urlFocus() !== id) history.pushState(null, "", topicHref(id));
     if (previousId !== id) {
       zoom = 100;
@@ -291,9 +325,13 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
     }
     document.title = (id === root ? "" : next.focus.name + " · ") + "Technology Map";
     $("heading").textContent = id === root ? "Overview" : next.focus.name;
-    drawNavigation();
-    drawGraph();
-    selectTopic(previousId === id ? next.children.find((topic) => topic.id === previousSelection) ?? next.focus : next.focus);
+    $("view-hint").hidden = !next.children.length;
+    if (redraw) {
+      drawNavigation();
+      drawGraph();
+    }
+    const topic = previousId === id ? next.children.find((child) => child.id === previousSelection) ?? next.focus : next.focus;
+    selectTopic(topic, false, quiet);
     setStatus();
     if (moveFocus) $("heading").focus({ preventScroll: true });
   } catch (error) {
@@ -374,7 +412,7 @@ document.addEventListener("click", (event) => {
     closeSearch();
     $("search").value = "";
     load(link.dataset.topic, { push: true, moveFocus: true });
-    if (matchMedia("(max-width: 765px)").matches) $("heading").scrollIntoView({ block: "nearest" });
+    if (matchMedia("(max-width: 710px)").matches) $("heading").scrollIntoView({ block: "nearest" });
   } else if (!$("search-box").contains(event.target)) {
     closeSearch();
   }
@@ -382,7 +420,7 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey &&
-      !event.target.closest("input, textarea, [contenteditable], dialog[open]")) {
+      !event.target.closest("input, textarea, [contenteditable], .help-panel:popover-open")) {
     event.preventDefault();
     $("search").focus();
   }
@@ -396,12 +434,11 @@ $("refresh").addEventListener("click", () => load(urlFocus(), { quiet: true }));
 $("zoom-out").addEventListener("click", () => { zoom = Math.max(70, zoom - 15); applyZoom(); });
 $("zoom-in").addEventListener("click", () => { zoom = Math.min(180, zoom + 15); applyZoom(); });
 $("zoom-reset").addEventListener("click", () => { zoom = 100; applyZoom(); $("viewport").scrollTo(0, 0); });
-new ResizeObserver(drawConnections).observe($("surface"));
+new ResizeObserver(applyZoom).observe($("viewport"));
+document.fonts.ready.then(drawConnections);
 
-const dialog = $("help-dialog");
-$("help").addEventListener("click", () => {
-  $("copy-example").textContent = "Copy example";
-  dialog.showModal();
+$("help-panel").addEventListener("beforetoggle", (event) => {
+  if (event.newState === "open") $("copy-example").textContent = "Copy example";
 });
 $("copy-example").addEventListener("click", async () => {
   try {
