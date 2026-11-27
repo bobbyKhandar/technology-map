@@ -1,4 +1,4 @@
-import { seedRevision, seedTopics, seedDependencies } from "./seed.js";
+import { seedRevision, movedBranches, seedTopics, seedDependencies } from "./seed.js";
 
 const ROOT = "software-engineering";
 const ORDER = "position, name COLLATE NOCASE, id";
@@ -56,11 +56,27 @@ const topicColumns = `t.*, EXISTS (
   SELECT 1 FROM graph_topics child WHERE child.owner_id = t.owner_id AND child.parent_id = t.id
 ) AS has_children`;
 
-const seedCatalog = JSON.stringify(seedTopics.map(([id, parent, name, description, links = []], position) => ({
+const mainBranchNames = new Map(seedTopics.filter(([, parent]) => parent === ROOT)
+  .map(([id, , name]) => [id, nameKey(name)]));
+const starterTopics = seedTopics.map(([id, parent, name, description, links = []], position) => ({
   id, parent, name, description, position,
+  parentName: mainBranchNames.get(parent),
   normalizedName: nameKey(name),
   resources: links.map(([label, url]) => ({ label, url })),
-})));
+}));
+const hasRootParent = (topic) => !topic.parent || topic.parent === ROOT;
+const starterRoots = JSON.stringify(starterTopics.filter(hasRootParent));
+const starterDescendants = JSON.stringify(starterTopics.filter((topic) => !hasRootParent(topic)));
+const seedCatalog = JSON.stringify(starterTopics);
+const legacyBranches = starterTopics.filter((topic) => movedBranches.includes(topic.id));
+const insertStarterTopics = `INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description, resources, position)
+  SELECT ?1, json_extract(seed.value, '$.id'), COALESCE(parent.id, json_extract(seed.value, '$.parent')),
+    json_extract(seed.value, '$.name'), json_extract(seed.value, '$.normalizedName'),
+    json_extract(seed.value, '$.description'), json_extract(seed.value, '$.resources'), json_extract(seed.value, '$.position')
+  FROM json_each(?2) AS seed
+  LEFT JOIN graph_topics AS parent ON parent.owner_id = ?1 AND parent.parent_id = ?3
+    AND parent.normalized_name = json_extract(seed.value, '$.parentName')
+  WHERE true ON CONFLICT DO NOTHING`;
 
 class GraphStore {
   constructor(db, owner) {
@@ -77,14 +93,22 @@ class GraphStore {
     const status = await this.query("SELECT content_revision FROM graph_seed WHERE owner_id = ?").first();
     if (status?.content_revision >= seedRevision) return;
 
-    // Preserve saved topics and use their IDs when a starter topic has the same path.
     await this.db.batch([
-      this.query(`INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description, resources, position)
-        SELECT ?1, json_extract(value, '$.id'), json_extract(value, '$.parent'), json_extract(value, '$.name'),
-          json_extract(value, '$.normalizedName'), json_extract(value, '$.description'),
-          json_extract(value, '$.resources'), json_extract(value, '$.position')
-        FROM json_each(?2) WHERE true
-        ON CONFLICT DO NOTHING`, seedCatalog),
+      this.query(insertStarterTopics, starterRoots, ROOT),
+      // If a user already named a branch, keep it and place the legacy catalog inside it.
+      ...legacyBranches.map((topic) => this.query(`WITH RECURSIVE destinations(id, depth) AS (
+          SELECT id, 0 FROM graph_topics WHERE owner_id = ?1 AND parent_id = ?2 AND normalized_name = ?3
+          UNION ALL
+          SELECT child.id, parent.depth + 1 FROM graph_topics AS child
+          JOIN destinations AS parent ON child.parent_id = parent.id
+          WHERE child.owner_id = ?1 AND child.normalized_name = ?4
+        )
+        UPDATE graph_topics
+        SET parent_id = (SELECT id FROM destinations ORDER BY depth DESC LIMIT 1), position = ?6
+        WHERE owner_id = ?1 AND id = ?5 AND parent_id = ?2 AND EXISTS (SELECT 1 FROM destinations)`,
+      ROOT, topic.parentName, topic.normalizedName, topic.id, topic.position)),
+      this.query(insertStarterTopics, starterDescendants, ROOT),
+      // Use the saved ID if a user already created a topic at the same path.
       this.query(`WITH topic_ids AS MATERIALIZED (
           SELECT json_extract(catalog.value, '$.id') AS seed_id, topic.id AS saved_id
           FROM json_each(?2) AS catalog

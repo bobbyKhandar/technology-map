@@ -1,6 +1,10 @@
 const $ = (id) => document.getElementById(id);
 const root = "software-engineering";
-const branchFamilies = new Set(["frontend", "backend", "data", "devops"]);
+const branchFamilies = new Map([
+  ["programming", "frontend"], ["system-design", "backend"],
+  ["data-storage", "data"], ["quality-delivery", "devops"],
+  ["frontend", "frontend"], ["backend", "backend"], ["data", "data"], ["devops", "devops"],
+]);
 const nodeButtons = new Map();
 const viewport = $("viewport");
 const surface = $("surface");
@@ -36,11 +40,13 @@ function topicLink(topic, className, label = topic.name) {
   return link;
 }
 
+const topicFamily = (id) => branchFamilies.get(id) ?? branchFamilies.get(graph.breadcrumbs[1]?.id);
+
 function topicIcon(topic) {
   const name = topic.id === root ? "map"
-    : branchFamilies.has(topic.id) ? topic.id
-    : topic.hasChildren ? "branch" : "topic";
-  const family = branchFamilies.has(topic.id) ? topic.id : graph.breadcrumbs[1]?.id;
+    : topic.id === "programming" ? "code"
+    : branchFamilies.get(topic.id) ?? (topic.hasChildren ? "branch" : "topic");
+  const family = topicFamily(topic.id);
   const mark = element("span", "topic-icon");
   if (family) mark.dataset.family = family;
   const namespace = "http://www.w3.org/2000/svg";
@@ -138,7 +144,7 @@ function makeNode(topic, [x, y], central = false) {
   button.type = "button";
   button.style.setProperty("--x", x + "%");
   button.style.setProperty("--y", y + "%");
-  const family = branchFamilies.has(topic.id) ? topic.id : graph.breadcrumbs[1]?.id;
+  const family = topicFamily(topic.id);
   if (family) button.dataset.family = family;
   button.dataset.focusKey = topic.id;
   button.append(topicIcon(topic), element("span", "", topic.name));

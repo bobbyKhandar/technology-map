@@ -281,14 +281,16 @@ button:disabled { cursor: default; opacity: .45; }
   .node .icon { width: 15px; height: 15px; }
   .node.central { padding-inline: 8px; }
 }
+@media (max-width: 375px) {
+  .node .topic-icon { display: none; }
+  .node { justify-content: center; text-align: center; }
+}
 @media (max-width: 350px) {
   .topbar-help { width: 42px; padding-inline: 0; }
   .topbar-help span {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0, 0, 0, 0); white-space: nowrap;
   }
-  .node .topic-icon { display: none; }
-  .node { justify-content: center; text-align: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
