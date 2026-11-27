@@ -25,7 +25,7 @@ const ready = async () => {
     const response = await rpc("tools/call", { name, arguments: args }, user);
     return response.result;
   }
-  return { request, rpc, call };
+  return { request, rpc, call, DB };
 };
 
 async function fixture() {
@@ -44,6 +44,50 @@ test("the overview shows exactly four main branches", async () => {
   const graph = await response.json();
   assert.equal(graph.focus.name, "Software Engineering");
   assert.deepEqual(graph.children.map((topic) => topic.name), ["Frontend", "Backend", "Data", "DevOps"]);
+});
+
+test("the main branches include technologies and their prerequisites", async () => {
+  const { request } = await fixture();
+  const examples = [
+    ["nextjs", "Frontend", "React"],
+    ["fastapi", "Backend", "Python"],
+    ["redis", "Data"],
+    ["helm", "DevOps", "Kubernetes"],
+  ];
+  for (const [id, branch, dependency] of examples) {
+    const response = await request("/api/graph?focus=" + id);
+    assert.equal(response.status, 200, id + " can be opened");
+    const graph = await response.json();
+    assert.equal(graph.breadcrumbs[1].name, branch);
+    assert.ok(graph.focus.resources.length, id + " has a documentation link");
+    if (dependency) assert.ok(graph.dependencies.some((node) => node.name === dependency));
+  }
+});
+
+test("the content update preserves an existing topic and attaches links to it", async () => {
+  const { request, DB } = await fixture();
+  const saved = [
+    ["software-engineering", null, "Software Engineering", ""],
+    ["frontend", "software-engineering", "Frontend", ""],
+    ["frontend-frameworks", "frontend", "Frameworks", ""],
+    ["react", "frontend-frameworks", "React", ""],
+    ["custom-next", "frontend-frameworks", "Next.js", "My notes about routing."],
+  ];
+  await DB.batch([
+    ...saved.map(([id, parent, name, description]) => DB.prepare(
+      "INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind("owner", id, parent, name, name.toLowerCase(), description)),
+    DB.prepare("INSERT INTO graph_seed (owner_id) VALUES (?)").bind("owner"),
+  ]);
+
+  await request("/api/graph");
+  const { matches } = await (await request("/api/search?q=Next.js")).json();
+  assert.deepEqual(matches.map((topic) => topic.id), ["custom-next"]);
+  assert.equal(matches[0].description, "My notes about routing.");
+  const graph = await (await request("/api/graph?focus=custom-next")).json();
+  assert.deepEqual(graph.dependencies.map((topic) => topic.id), ["react"]);
+  const newTopic = await request("/api/graph?focus=helm");
+  assert.equal(newTopic.status, 200);
 });
 
 test("exploring Boilerplates shows its ancestors and linkable dependencies", async () => {

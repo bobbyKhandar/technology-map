@@ -8,7 +8,7 @@ const [entry, seed, html, style, script, manifest, font] = await Promise.all([
   read("web/map.css"), read("web/map.js"), read(".openai/hosting.json"),
   readFile(from("web/fonts/manrope-latin.woff2"), "base64"),
 ]);
-const seedImport = 'import { seedTopics, seedDependencies } from "./seed.js";';
+const seedImport = 'import { seedRevision, seedTopics, seedDependencies } from "./seed.js";';
 if (!entry.includes(seedImport)) throw new Error("The Worker must import the starter topics.");
 const bundled = entry.replace(seedImport, () => seed.replace(/^export /gm, ""));
 const config = {

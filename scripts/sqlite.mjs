@@ -4,8 +4,12 @@ import { readFileSync } from "node:fs";
 export function localD1(filename = ":memory:") {
   const database = new DatabaseSync(filename);
   database.exec("PRAGMA foreign_keys = ON");
-  if (!database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'graph_seed'").get()) {
+  const seedColumns = database.prepare("PRAGMA table_info(graph_seed)").all();
+  if (!seedColumns.length) {
     database.exec(readFileSync(new URL("../drizzle/0000_technology_map.sql", import.meta.url), "utf8"));
+  }
+  if (!seedColumns.some((column) => column.name === "content_revision")) {
+    database.exec(readFileSync(new URL("../drizzle/0001_graph_content_revision.sql", import.meta.url), "utf8"));
   }
 
   function statement(sql, parameters) {

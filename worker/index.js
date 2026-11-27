@@ -1,4 +1,4 @@
-import { seedTopics, seedDependencies } from "./seed.js";
+import { seedRevision, seedTopics, seedDependencies } from "./seed.js";
 
 const ROOT = "software-engineering";
 const ORDER = "position, name COLLATE NOCASE, id";
@@ -56,6 +56,12 @@ const topicColumns = `t.*, EXISTS (
   SELECT 1 FROM graph_topics child WHERE child.owner_id = t.owner_id AND child.parent_id = t.id
 ) AS has_children`;
 
+const seedCatalog = JSON.stringify(seedTopics.map(([id, parent, name, description, links = []], position) => ({
+  id, parent, name, description, position,
+  normalizedName: nameKey(name),
+  resources: links.map(([label, url]) => ({ label, url })),
+})));
+
 class GraphStore {
   constructor(db, owner) {
     if (!db) throw new Error("Missing D1 binding DB.");
@@ -68,18 +74,37 @@ class GraphStore {
   }
 
   async initialize() {
-    if (await this.query("SELECT owner_id FROM graph_seed WHERE owner_id = ?").first()) return;
+    const status = await this.query("SELECT content_revision FROM graph_seed WHERE owner_id = ?").first();
+    if (status?.content_revision >= seedRevision) return;
 
-    // D1 batches are atomic. The marker and the data become visible together.
-    const topics = seedTopics.map(([id, parent, name, description, links = []], position) =>
+    // Preserve saved topics and use their IDs when a starter topic has the same path.
+    await this.db.batch([
       this.query(`INSERT INTO graph_topics (owner_id, id, parent_id, name, normalized_name, description, resources, position)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-      id, parent, name, nameKey(name), description, JSON.stringify(links.map(([label, url]) => ({ label, url }))), position));
-    const relations = seedDependencies.map(([source, target]) =>
-      this.query(`INSERT INTO graph_dependencies (owner_id, source_id, target_id)
-        VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, source, target));
-    await this.db.batch([...topics, ...relations,
-      this.query("INSERT INTO graph_seed (owner_id) VALUES (?) ON CONFLICT DO NOTHING"),
+        SELECT ?1, json_extract(value, '$.id'), json_extract(value, '$.parent'), json_extract(value, '$.name'),
+          json_extract(value, '$.normalizedName'), json_extract(value, '$.description'),
+          json_extract(value, '$.resources'), json_extract(value, '$.position')
+        FROM json_each(?2) WHERE true
+        ON CONFLICT DO NOTHING`, seedCatalog),
+      this.query(`WITH topic_ids AS MATERIALIZED (
+          SELECT json_extract(catalog.value, '$.id') AS seed_id, topic.id AS saved_id
+          FROM json_each(?2) AS catalog
+          JOIN graph_topics AS topic ON topic.owner_id = ?1 AND (
+            topic.id = json_extract(catalog.value, '$.id') OR (
+              topic.parent_id = json_extract(catalog.value, '$.parent') AND
+              topic.normalized_name = json_extract(catalog.value, '$.normalizedName')
+            )
+          )
+        )
+        INSERT INTO graph_dependencies (owner_id, source_id, target_id)
+        SELECT ?1, source.saved_id, target.saved_id
+        FROM json_each(?3) AS link
+        JOIN topic_ids AS source ON source.seed_id = json_extract(link.value, '$[0]')
+        JOIN topic_ids AS target ON target.seed_id = json_extract(link.value, '$[1]')
+        WHERE source.saved_id <> target.saved_id
+        ON CONFLICT DO NOTHING`, seedCatalog, JSON.stringify(seedDependencies)),
+      this.query(`INSERT INTO graph_seed (owner_id, content_revision) VALUES (?, ?)
+        ON CONFLICT (owner_id) DO UPDATE SET content_revision = excluded.content_revision
+        WHERE graph_seed.content_revision < excluded.content_revision`, seedRevision),
     ]);
   }
 
