@@ -5,7 +5,7 @@ const branchFamilies = new Map([
   ["data-storage", "data"], ["quality-delivery", "devops"],
   ["frontend", "frontend"], ["backend", "backend"], ["data", "data"], ["devops", "devops"],
 ]);
-const branchGuideColors = { frontend: "#788cc4", backend: "#9b83c1", data: "#64a590", devops: "#b49063" };
+const networkColors = { frontend: "#74c3ff", backend: "#b39afa", data: "#65d6b9", devops: "#f3bd79" };
 const nodeButtons = new Map();
 const visibleChildren = new Map();
 const visibleFamilies = new Map();
@@ -13,13 +13,13 @@ const collapsedBranches = new Set();
 const viewport = $("viewport");
 const surface = $("surface");
 const canvas = $("connections");
-const minZoom = .35;
+const compactMinZoom = .35;
 const maxZoom = 4;
 let view = { x: 0, y: 0, scale: 1 };
 let frame = 0;
 let nodePositions = new Map();
 let displayedTopics = [];
-let treeLayout = false;
+let expandedNetwork = false;
 let dependencyOverlay;
 let preferredLevels;
 let graph;
@@ -49,7 +49,8 @@ function topicLink(topic, className, label = topic.name) {
 }
 
 const topicFamily = (id) => visibleFamilies.get(id) ?? branchFamilies.get(id) ?? branchFamilies.get(graph.breadcrumbs[1]?.id);
-const showDependencies = () => dependencyOverlay ?? !treeLayout;
+const showDependencies = () => dependencyOverlay ?? !expandedNetwork;
+const minZoom = () => expandedNetwork ? .04 : compactMinZoom;
 
 function topicIcon(topic) {
   const name = topic.id === root ? "map"
@@ -139,36 +140,88 @@ function drawNavigation() {
   }
 }
 
-function compactLayout(buttons) {
-  const small = [
-    [], [[50, 67]], [[25, 70], [75, 70]], [[25, 25], [75, 25], [50, 77]],
-    [[24, 25], [76, 25], [24, 76], [76, 76]],
-  ];
-  const count = buttons.length - 1;
-  const points = [[50, count === 1 || count === 2 ? 39 : 51], ...small[count]];
-  buttons.forEach((button, index) => {
-    const [x, y] = points[index];
-    button.style.setProperty("--x", x + "%");
-    button.style.setProperty("--y", y + "%");
-  });
+function distributeNetwork(points) {
+  const nodes = [...points.values()];
+  const cellSize = 96;
+  const rounds = nodes.length > 800 ? 18 : 42;
+  for (let round = 0; round < rounds; round++) {
+    const cells = new Map();
+    nodes.forEach((node, index) => {
+      const key = Math.floor(node.x / cellSize) + "/" + Math.floor(node.y / cellSize);
+      const bin = cells.get(key) ?? [];
+      bin.push(index);
+      cells.set(key, bin);
+    });
+    nodes.forEach((node, index) => {
+      const column = Math.floor(node.x / cellSize);
+      const row = Math.floor(node.y / cellSize);
+      for (let cy = row - 1; cy <= row + 1; cy++) {
+        for (let cx = column - 1; cx <= column + 1; cx++) {
+          for (const otherIndex of cells.get(cx + "/" + cy) ?? []) {
+            if (otherIndex <= index) continue;
+            const other = nodes[otherIndex];
+            if (node.fixed && other.fixed) continue;
+            const dx = node.x - other.x || .01;
+            const dy = node.y - other.y;
+            const distance = Math.hypot(dx / 84, dy / 52);
+            if (distance >= 1) continue;
+            const force = (1 - distance) * .48 / distance;
+            if (!node.fixed) {
+              node.x += dx * force;
+              node.y += dy * force;
+            }
+            if (!other.fixed) {
+              other.x -= dx * force;
+              other.y -= dy * force;
+            }
+          }
+        }
+      }
+    });
+  }
 }
 
-function layoutTree(buttons, width) {
-  const gutter = width < 520 ? 16 : 32;
-  const depths = buttons.map((button) => Number(button.dataset.depth));
-  const deepest = depths.reduce((maximum, depth) => Math.max(maximum, depth), 1);
-  const indent = Math.max(10, Math.min(width < 520 ? 22 : 32, (width - 2 * gutter - 164) / deepest));
-  surface.style.setProperty("--view-width", width + "px");
-  surface.style.setProperty("--tree-gutter", gutter + "px");
-  buttons.forEach((button, index) => button.style.setProperty("--x", (gutter + depths[index] * indent) + "px"));
-  const heights = buttons.map((button) => button.offsetHeight);
-  let top = 24;
-  buttons.forEach((button, index) => {
-    if (depths[index] === 1) top += 12;
-    button.style.setProperty("--y", (top + heights[index] / 2) + "px");
-    top += heights[index] + 9;
+function networkLayout(width, height) {
+  const center = { x: width / 2, y: height / 2, fixed: true };
+  const points = new Map([[graph.focus.id, center]]);
+  const main = visibleChildren.get(graph.focus.id) ?? [];
+  const compass = {
+    1: [Math.PI / 2],
+    2: [Math.PI * .8, Math.PI * .2],
+    3: [-Math.PI * .75, -Math.PI * .25, Math.PI / 2],
+    4: [-Math.PI * .75, -Math.PI * .25, Math.PI * .75, Math.PI * .25],
+  };
+  main.forEach((topic, index) => {
+    const angle = compass[main.length]?.[index] ?? -Math.PI / 2 + index * Math.PI * 2 / main.length;
+    const minimumRadius = main.length > 4 ? main.length * 42 / (Math.PI * 2) : 0;
+    const rx = Math.max(minimumRadius, Math.min(width * .39, 276));
+    const ry = Math.max(minimumRadius, Math.min(height * .34, 216));
+    points.set(topic.id, {
+      x: center.x + Math.cos(angle) * rx,
+      y: center.y + Math.sin(angle) * ry,
+      angle,
+      fixed: main.length <= 4,
+    });
   });
-  return top + 20;
+  for (const topic of displayedTopics) {
+    const parent = points.get(topic.id);
+    const children = visibleChildren.get(topic.id) ?? [];
+    const spread = Math.min(2.7, .65 + children.length * .37);
+    const distance = Math.min(155, 94 + children.length * 8);
+    children.forEach((child, index) => {
+      const bend = children.length === 1 ? (topic.depth % 2 ? .19 : -.19) : 0;
+      const fraction = children.length === 1 ? .5 : index / (children.length - 1);
+      const angle = parent.angle + (fraction - .5) * spread + bend;
+      const gap = distance + (index % 2) * 16;
+      points.set(child.id, {
+        x: parent.x + Math.cos(angle) * gap,
+        y: parent.y + Math.sin(angle) * gap,
+        angle,
+      });
+    });
+  }
+  if (expandedNetwork) distributeNetwork(points);
+  return points;
 }
 
 function makeNode(topic, central = false) {
@@ -177,8 +230,16 @@ function makeNode(topic, central = false) {
   const family = topicFamily(topic.id);
   if (family) button.dataset.family = family;
   button.dataset.focusKey = topic.id;
-  button.dataset.depth = central ? 0 : topic.depth ?? 1;
-  button.append(topicIcon(topic), element("span", "", topic.name));
+  const depth = central ? 0 : topic.depth ?? 1;
+  const radius = central ? 12 : depth === 1 ? 8 : topic.hasChildren ? 5.5 : 4;
+  button.dataset.depth = depth;
+  button.dataset.radius = radius;
+  if (depth > 2) button.dataset.detail = "true";
+  button.setAttribute("aria-label", topic.name);
+  const orb = element("span", "node-orb");
+  orb.style.setProperty("--orb-size", radius * 2 + "px");
+  orb.setAttribute("aria-hidden", "true");
+  button.append(orb, element("span", "node-caption", topic.name));
   button.addEventListener("click", () => selectTopic(topic, true));
   nodeButtons.set(topic.id, button);
   return button;
@@ -196,10 +257,11 @@ function drawGraph() {
   const openParents = new Set([graph.focus.id]);
   visibleChildren.clear();
   visibleFamilies.clear();
-  const useTree = graph.children.length > 4 || graph.descendants.length > 0;
-  if (nodeButtons.size && useTree !== treeLayout) resetView();
-  treeLayout = useTree;
-  viewport.classList.toggle("is-tree", treeLayout);
+  const expanded = graph.children.length > 4 || graph.descendants.length > 0;
+  if (nodeButtons.size && expanded !== expandedNetwork) resetView();
+  expandedNetwork = expanded;
+  viewport.classList.toggle("is-expanded", expandedNetwork);
+  $("fit-graph").hidden = !expandedNetwork;
   $("dependency-toggle").setAttribute("aria-pressed", String(showDependencies()));
   for (const topic of [...graph.children, ...graph.descendants]) {
     if (!openParents.has(topic.parentId)) continue;
@@ -207,7 +269,7 @@ function drawGraph() {
     const siblings = visibleChildren.get(topic.parentId) ?? [];
     siblings.push(topic);
     visibleChildren.set(topic.parentId, siblings);
-    if (treeLayout) {
+    if (expandedNetwork) {
       const family = visibleFamilies.get(topic.parentId) ?? branchFamilies.get(topic.parentId)
         ?? branchFamilies.get(graph.breadcrumbs[1]?.id) ?? branchFamilies.get(topic.id);
       if (family) visibleFamilies.set(topic.id, family);
@@ -230,117 +292,82 @@ function drawGraph() {
 function measureGraph() {
   const width = viewport.clientWidth;
   const height = viewport.clientHeight;
-  const buttons = [...nodeButtons.values()];
-  if (buttons.length && height) {
-    const contentHeight = treeLayout ? layoutTree(buttons, width) : height;
-    if (!treeLayout) compactLayout(buttons);
-    surface.style.height = Math.max(height, contentHeight) + "px";
+  if (nodeButtons.size && width && height) {
+    const points = networkLayout(width, height);
+    nodePositions = new Map();
+    for (const [id, button] of nodeButtons) {
+      const { x, y } = points.get(id);
+      button.style.setProperty("--x", x + "px");
+      button.style.setProperty("--y", y + "px");
+      nodePositions.set(id, { x, y, radius: Number(button.dataset.radius) });
+    }
   }
-  nodePositions = new Map(Array.from(nodeButtons, ([id, item]) => [id, {
-    x: item.offsetLeft + (treeLayout ? item.offsetWidth / 2 : 0), left: item.offsetLeft,
-    y: item.offsetTop, width: item.offsetWidth, height: item.offsetHeight,
-  }]));
   const ratio = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(height * ratio);
   queueFrame();
 }
 
-function drawBranchGuides(ctx) {
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  for (const [id, children] of visibleChildren) {
-    const parent = nodePositions.get(id);
-    const firstChild = nodePositions.get(children[0].id);
-    const lastChild = nodePositions.get(children.at(-1).id);
-    const gap = firstChild.left - parent.left;
-    const spine = parent.left + gap * .38;
-    const corner = Math.min(5, gap * .27);
-    ctx.strokeStyle = branchGuideColors[topicFamily(id)] ?? "#aaa9c2";
-    ctx.lineWidth = selectedId === id ? 2 : 1.35;
-    ctx.beginPath();
-    ctx.moveTo(spine, parent.y + parent.height / 2 + 2);
-    ctx.lineTo(spine, lastChild.y - corner);
-    for (const child of children) {
-      const position = nodePositions.get(child.id);
-      ctx.moveTo(spine, position.y - corner);
-      ctx.quadraticCurveTo(spine, position.y, spine + corner, position.y);
-      ctx.lineTo(position.left - 2, position.y);
-    }
-    ctx.stroke();
-  }
-}
-
 function drawConnections() {
   if (!graph || !canvas.width || !canvas.height) return;
   const ctx = canvas.getContext("2d");
-  const center = nodePositions.get(graph.focus.id);
-  if (!ctx || !center) return;
+  if (!ctx) return;
   ctx.resetTransform();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const ratio = Math.min(devicePixelRatio || 1, 2);
   ctx.scale(ratio, ratio);
   ctx.translate(view.x, view.y);
   ctx.scale(view.scale, view.scale);
+  ctx.lineCap = "round";
 
-  function anchor(from, to) {
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const scale = Math.min((from.width / 2 + 5) / Math.abs(dx), (from.height / 2 + 5) / Math.abs(dy));
-    return [from.x + dx * scale, from.y + dy * scale];
-  }
-
-  function connect(from, to, dependency, selected = false) {
-    const [x1, y1] = anchor(from, to);
-    const [x2, y2] = anchor(to, from);
-    ctx.strokeStyle = dependency ? "#957042" : selected ? "#6e5ac2" : "#9290ad";
-    ctx.lineWidth = dependency || selected ? 1.7 : 1.4;
-    ctx.setLineDash(dependency ? [5, 5] : []);
+  function connect(sourceId, targetId, dependency = false) {
+    const from = nodePositions.get(sourceId);
+    const to = nodePositions.get(targetId);
+    if (!from || !to) return;
+    const angle = Math.atan2(to.y - from.y, to.x - from.x);
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    const endX = to.x - dx * (to.radius + 2);
+    const endY = to.y - dy * (to.radius + 2);
+    const active = selectedId !== graph.focus.id && (sourceId === selectedId || targetId === selectedId);
+    ctx.strokeStyle = dependency ? "#f4c185" : networkColors[topicFamily(targetId)] ?? "#a7b3d5";
+    ctx.globalAlpha = dependency || active ? .9 : expandedNetwork ? .43 : .67;
+    ctx.lineWidth = Math.max((active ? 1.2 : .85) / view.scale, active ? 1.6 : 1.05);
+    ctx.setLineDash(dependency ? [4, 5] : []);
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
+    ctx.moveTo(from.x + dx * (from.radius + 2), from.y + dy * (from.radius + 2));
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
     if (dependency) {
-      const distance = Math.hypot(x2 - x1, y2 - y1);
-      const curve = Math.min(36, distance * .18);
-      const angle = Math.atan2(y2 - y1, x2 - x1);
-      const midX = (x1 + x2) / 2 - Math.sin(angle) * curve;
-      const midY = (y1 + y2) / 2 + Math.cos(angle) * curve;
-      ctx.quadraticCurveTo(midX, midY, x2, y2);
-      ctx.stroke();
-      const tangent = Math.atan2(y2 - midY, x2 - midX);
       ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.moveTo(x2 - 7 * Math.cos(tangent - .52), y2 - 7 * Math.sin(tangent - .52));
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x2 - 7 * Math.cos(tangent + .52), y2 - 7 * Math.sin(tangent + .52));
-    } else {
-      const midY = (y1 + y2) / 2;
-      ctx.bezierCurveTo(x1, midY, x2, midY, x2, y2);
-    }
-    ctx.stroke();
-    if (!dependency) {
-      ctx.fillStyle = ctx.strokeStyle;
-      ctx.beginPath();
-      ctx.arc(x2, y2, 2.4, 0, 2 * Math.PI);
-      ctx.fill();
+      ctx.moveTo(endX - 7 * Math.cos(angle - .5), endY - 7 * Math.sin(angle - .5));
+      ctx.lineTo(endX, endY);
+      ctx.lineTo(endX - 7 * Math.cos(angle + .5), endY - 7 * Math.sin(angle + .5));
+      ctx.stroke();
     }
   }
 
-  if (treeLayout) {
-    ctx.setLineDash([]);
-    drawBranchGuides(ctx);
-  } else {
-    for (const topic of displayedTopics) {
-      const parent = nodePositions.get(topic.parentId);
-      const child = nodePositions.get(topic.id);
-      if (parent && child) connect(parent, child, false, selectedId === topic.id);
-    }
+  for (const topic of displayedTopics) connect(topic.parentId, topic.id);
+  if (showDependencies()) {
+    for (const edge of graph.visibleDependencies) connect(edge.sourceId, edge.targetId, true);
   }
-  if (!showDependencies()) return;
-  for (const edge of graph.visibleDependencies) {
-    const from = nodePositions.get(edge.sourceId);
-    const to = nodePositions.get(edge.targetId);
-    if (from && to) connect(from, to, true);
+}
+
+function fitNetwork() {
+  if (!nodePositions.size) return;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const node of nodePositions.values()) {
+    left = Math.min(left, node.x - node.radius);
+    top = Math.min(top, node.y - node.radius);
+    right = Math.max(right, node.x + node.radius);
+    bottom = Math.max(bottom, node.y + node.radius);
   }
+  const width = viewport.clientWidth;
+  const height = viewport.clientHeight;
+  const scale = Math.max(minZoom(), Math.min(1, (width - 48) / (right - left), (height - 58) / (bottom - top)));
+  view = { x: width / 2 - (left + right) * scale / 2, y: height / 2 - (top + bottom) * scale / 2, scale };
+  queueFrame();
 }
 
 function queueFrame() {
@@ -349,12 +376,14 @@ function queueFrame() {
     frame = 0;
     const { x, y, scale } = view;
     surface.style.transform = "translate3d(" + x + "px, " + y + "px, 0) scale(" + scale + ")";
-    const grid = Math.max(9, 18 * scale);
+    viewport.classList.toggle("is-distant", scale < .82);
+    viewport.classList.toggle("show-detail-labels", scale >= 1.35);
+    const grid = Math.max(12, 28 * scale);
     viewport.style.backgroundSize = grid + "px " + grid + "px";
     viewport.style.backgroundPosition = (x % grid) + "px " + (y % grid) + "px";
     const label = Math.round(scale * 100) + "%";
     if ($("zoom-value").textContent !== label) $("zoom-value").textContent = label;
-    $("zoom-out").disabled = scale <= minZoom;
+    $("zoom-out").disabled = scale <= minZoom();
     $("zoom-in").disabled = scale >= maxZoom;
     drawConnections();
   });
@@ -366,7 +395,7 @@ function resetView() {
 }
 
 function placeView(before, after, requestedScale) {
-  const scale = Math.max(minZoom, Math.min(maxZoom, requestedScale));
+  const scale = Math.max(minZoom(), Math.min(maxZoom, requestedScale));
   const ratio = scale / view.scale;
   view = {
     x: after.x - (before.x - view.x) * ratio,
@@ -712,6 +741,7 @@ window.addEventListener("focus", () => {
   if (graph && document.visibilityState === "visible") load(urlFocus(), { quiet: true });
 });
 $("refresh").addEventListener("click", () => load(urlFocus(), { quiet: true }));
+$("fit-graph").addEventListener("click", fitNetwork);
 $("dependency-toggle").addEventListener("click", (event) => {
   dependencyOverlay = !showDependencies();
   event.currentTarget.setAttribute("aria-pressed", String(dependencyOverlay));
