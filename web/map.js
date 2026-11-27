@@ -2,11 +2,19 @@ const $ = (id) => document.getElementById(id);
 const root = "software-engineering";
 const branchFamilies = new Set(["frontend", "backend", "data", "devops"]);
 const nodeButtons = new Map();
+const viewport = $("viewport");
+const surface = $("surface");
+const canvas = $("connections");
+const minZoom = .35;
+const maxZoom = 4;
+let view = { x: 0, y: 0, scale: 1 };
+let frame = 0;
+let graphHeight = 0;
+let nodePositions = new Map();
 let graph;
 let overview;
 let selectedId;
 let loadSequence = 0;
-let zoom = 100;
 let searchTimer;
 let searchRequest;
 let renderedQuery = "";
@@ -149,29 +157,36 @@ function updateSelection() {
 
 function drawGraph() {
   const placement = layout(graph.children.length);
-  $("surface").dataset.extended = placement.extraHeight;
+  graphHeight = placement.extraHeight;
   nodeButtons.clear();
   const center = makeNode(graph.focus, placement.center, true);
   const children = graph.children.map((topic, i) => makeNode(topic, placement.children[i]));
   replaceContent($("nodes"), center, ...children);
-  applyZoom();
+  measureGraph();
+}
+
+function measureGraph() {
+  surface.style.height = Math.max(viewport.clientHeight, graphHeight) + "px";
+  nodePositions = new Map(Array.from(nodeButtons, ([id, item]) => [id, {
+    x: item.offsetLeft, y: item.offsetTop, width: item.offsetWidth, height: item.offsetHeight,
+  }]));
+  const ratio = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(viewport.clientWidth * ratio);
+  canvas.height = Math.round(viewport.clientHeight * ratio);
+  queueFrame();
 }
 
 function drawConnections() {
-  if (!graph) return;
-  const canvas = $("connections");
-  const box = canvas.getBoundingClientRect();
-  const ratio = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(box.width * ratio);
-  canvas.height = Math.round(box.height * ratio);
+  if (!graph || !canvas.width || !canvas.height) return;
   const ctx = canvas.getContext("2d");
-  if (!ctx || !box.width || !box.height) return;
+  const center = nodePositions.get(graph.focus.id);
+  if (!ctx || !center) return;
+  ctx.resetTransform();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const ratio = Math.min(devicePixelRatio || 1, 2);
   ctx.scale(ratio, ratio);
-  const positions = new Map(Array.from(nodeButtons, ([id, item]) => {
-    const rect = item.getBoundingClientRect();
-    return [id, { x: rect.left + rect.width / 2 - box.left, y: rect.top + rect.height / 2 - box.top, width: rect.width, height: rect.height }];
-  }));
-  const center = positions.get(graph.focus.id);
+  ctx.translate(view.x, view.y);
+  ctx.scale(view.scale, view.scale);
 
   function anchor(from, to) {
     const dx = to.x - from.x;
@@ -215,26 +230,171 @@ function drawConnections() {
     }
   }
 
-  for (const topic of graph.children) connect(center, positions.get(topic.id), false, selectedId === topic.id);
+  for (const topic of graph.children) connect(center, nodePositions.get(topic.id), false, selectedId === topic.id);
   for (const edge of graph.visibleDependencies) {
-    const from = positions.get(edge.sourceId);
-    const to = positions.get(edge.targetId);
+    const from = nodePositions.get(edge.sourceId);
+    const to = nodePositions.get(edge.targetId);
     if (from && to) connect(from, to, true);
   }
 }
 
-function applyZoom() {
-  const surface = $("surface");
-  const viewport = $("viewport");
-  const baseHeight = Math.max(viewport.clientHeight, Number(surface.dataset.extended || 0));
-  surface.style.width = zoom + "%";
-  surface.style.height = Math.round(baseHeight * zoom / 100) + "px";
-  surface.style.flex = zoom < 100 ? "0 0 auto" : "1 0 auto";
-  surface.style.marginInline = zoom <= 100 ? "auto" : "0";
-  $("zoom-reset").textContent = zoom + "%";
-  $("zoom-out").disabled = zoom <= 70;
-  $("zoom-in").disabled = zoom >= 180;
-  drawConnections();
+function queueFrame() {
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    const { x, y, scale } = view;
+    surface.style.transform = "translate3d(" + x + "px, " + y + "px, 0) scale(" + scale + ")";
+    const grid = Math.max(9, 18 * scale);
+    viewport.style.backgroundSize = grid + "px " + grid + "px";
+    viewport.style.backgroundPosition = (x % grid) + "px " + (y % grid) + "px";
+    const label = Math.round(scale * 100) + "%";
+    if ($("zoom-value").textContent !== label) $("zoom-value").textContent = label;
+    $("zoom-out").disabled = scale <= minZoom;
+    $("zoom-in").disabled = scale >= maxZoom;
+    drawConnections();
+  });
+}
+
+function resetView() {
+  view = { x: 0, y: 0, scale: 1 };
+  queueFrame();
+}
+
+function placeView(before, after, requestedScale) {
+  const scale = Math.max(minZoom, Math.min(maxZoom, requestedScale));
+  const ratio = scale / view.scale;
+  view = {
+    x: after.x - (before.x - view.x) * ratio,
+    y: after.y - (before.y - view.y) * ratio,
+    scale,
+  };
+  queueFrame();
+}
+
+function zoomBy(factor, point = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 }) {
+  placeView(point, point, view.scale * factor);
+}
+
+function enableMapControls() {
+  const pointers = new Map();
+  let startingPoint;
+  let bounds;
+  let suppressClick = false;
+  let tappedNode;
+
+  function localPoint(event) {
+    return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+  }
+
+  function position() {
+    const [first, second] = pointers.values();
+    if (!second) return first;
+    return {
+      x: (first.x + second.x) / 2,
+      y: (first.y + second.y) / 2,
+      distance: Math.hypot(first.x - second.x, first.y - second.y),
+    };
+  }
+
+  function startPanning() {
+    suppressClick = true;
+    viewport.classList.add("is-panning");
+    for (const pointerId of pointers.keys()) viewport.setPointerCapture(pointerId);
+  }
+
+  function endPointer(event) {
+    if (!pointers.delete(event.pointerId)) return;
+    if (pointers.size) return;
+    viewport.classList.remove("is-panning");
+    if (event.type === "pointerup" && !suppressClick && tappedNode?.isConnected) {
+      // Handle taps directly, since touch implementations can omit the synthesized click.
+      suppressClick = true;
+      tappedNode.click();
+    }
+  }
+
+  viewport.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || pointers.size >= 2) return;
+    if (!pointers.size) {
+      bounds = viewport.getBoundingClientRect();
+      startingPoint = localPoint(event);
+      suppressClick = false;
+      tappedNode = event.pointerType === "touch" ? event.target.closest(".node") : null;
+    }
+    pointers.set(event.pointerId, localPoint(event));
+    if (pointers.size === 2) startPanning();
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    let before = position();
+    pointers.set(event.pointerId, localPoint(event));
+    const after = position();
+    if (!suppressClick) {
+      if (Math.hypot(after.x - startingPoint.x, after.y - startingPoint.y) < 5) return;
+      startPanning();
+      before = startingPoint;
+    }
+    const scale = before.distance > 0 && after.distance > 0
+      ? view.scale * after.distance / before.distance : view.scale;
+    placeView(before, after, scale);
+  });
+  window.addEventListener("pointerup", endPointer);
+  window.addEventListener("pointercancel", endPointer);
+  viewport.addEventListener("lostpointercapture", (event) => {
+    if (event.target === viewport) endPointer(event);
+  });
+  window.addEventListener("blur", () => {
+    pointers.clear();
+    viewport.classList.remove("is-panning");
+  });
+  viewport.addEventListener("click", (event) => {
+    if (!suppressClick || event.detail === 0) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  viewport.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    bounds = viewport.getBoundingClientRect();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+    zoomBy(Math.exp(-event.deltaY * unit * .004), localPoint(event));
+  }, { passive: false });
+
+  const directions = { ArrowLeft: [48, 0], ArrowRight: [-48, 0], ArrowUp: [0, 48], ArrowDown: [0, -48] };
+  viewport.addEventListener("keydown", (event) => {
+    if (event.target !== viewport || event.ctrlKey || event.metaKey || event.altKey) return;
+    const direction = directions[event.key];
+    if (direction) {
+      view.x += direction[0];
+      view.y += direction[1];
+      queueFrame();
+    } else if (event.key === "+" || event.key === "=") zoomBy(1.25);
+    else if (event.key === "-") zoomBy(.8);
+    else if (event.key === "Home") resetView();
+    else return;
+    event.preventDefault();
+  });
+
+  viewport.addEventListener("focusin", (event) => {
+    const node = event.target;
+    if (!node.matches(".node:focus-visible")) return;
+    const rect = node.getBoundingClientRect();
+    const stage = viewport.getBoundingClientRect();
+    const dx = rect.left < stage.left + 8 ? stage.left + 8 - rect.left
+      : rect.right > stage.right - 8 ? stage.right - 8 - rect.right : 0;
+    const dy = rect.top < stage.top + 8 ? stage.top + 8 - rect.top
+      : rect.bottom > stage.bottom - 8 ? stage.bottom - 8 - rect.bottom : 0;
+    if (!dx && !dy) return;
+    view.x += dx;
+    view.y += dy;
+    queueFrame();
+  });
+
+  $("zoom-out").addEventListener("click", () => zoomBy(.8));
+  $("zoom-in").addEventListener("click", () => zoomBy(1.25));
+  $("zoom-reset").addEventListener("click", resetView);
 }
 
 function detailList(title, links) {
@@ -285,7 +445,7 @@ async function selectTopic(topic, fromGraph = false, quiet = false) {
   const sequence = ++selectionSequence;
   selectedId = topic.id;
   updateSelection();
-  drawConnections();
+  queueFrame();
   const focused = graph.focus.id === topic.id;
   if (focused || !quiet) renderDetails(topic, focused ? graph : null, !focused);
   if (fromGraph && matchMedia("(max-width: 710px)").matches) {
@@ -319,10 +479,7 @@ async function load(id = urlFocus(), { push = false, moveFocus = false, quiet = 
     graph = next;
     overview = nextOverview;
     if (push && urlFocus() !== id) history.pushState(null, "", topicHref(id));
-    if (previousId !== id) {
-      zoom = 100;
-      $("viewport").scrollTo(0, 0);
-    }
+    if (previousId !== id) resetView();
     document.title = (id === root ? "" : next.focus.name + " · ") + "Technology Map";
     $("heading").textContent = id === root ? "Overview" : next.focus.name;
     $("view-hint").hidden = !next.children.length;
@@ -431,11 +588,9 @@ window.addEventListener("focus", () => {
   if (graph && document.visibilityState === "visible") load(urlFocus(), { quiet: true });
 });
 $("refresh").addEventListener("click", () => load(urlFocus(), { quiet: true }));
-$("zoom-out").addEventListener("click", () => { zoom = Math.max(70, zoom - 15); applyZoom(); });
-$("zoom-in").addEventListener("click", () => { zoom = Math.min(180, zoom + 15); applyZoom(); });
-$("zoom-reset").addEventListener("click", () => { zoom = 100; applyZoom(); $("viewport").scrollTo(0, 0); });
-new ResizeObserver(applyZoom).observe($("viewport"));
-document.fonts.ready.then(drawConnections);
+enableMapControls();
+new ResizeObserver(measureGraph).observe(viewport);
+document.fonts.ready.then(measureGraph);
 
 $("help-panel").addEventListener("beforetoggle", (event) => {
   if (event.newState === "open") $("copy-example").textContent = "Copy example";
