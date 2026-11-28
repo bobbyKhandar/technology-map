@@ -1,4 +1,4 @@
-import { createCircleIndex, detailLabelsAppearAt, labelsAppearAt, placeBubble, updateCaption } from "./map-layout.js";
+import { detailLabelsAppearAt, labelsAppearAt, layoutNetwork, updateCaption } from "./map-layout.js";
 
 const $ = (id) => document.getElementById(id);
 const root = "software-engineering";
@@ -152,50 +152,6 @@ function drawNavigation() {
   }
 }
 
-function networkLayout(width, height) {
-  const clearance = 47;
-  const index = createCircleIndex(clearance * 2);
-  const center = { x: width / 2, y: height / 2 };
-  index.insert(center.x, center.y, clearance);
-  const points = new Map([[graph.focus.id, center]]);
-  const main = visibleChildren.get(graph.focus.id) ?? [];
-  const compass = {
-    1: [Math.PI / 2],
-    2: [Math.PI * .8, Math.PI * .2],
-    3: [-Math.PI * .75, -Math.PI * .25, Math.PI / 2],
-    4: [-Math.PI * .75, -Math.PI * .25, Math.PI * .75, Math.PI * .25],
-  };
-  main.forEach((topic, index) => {
-    const angle = compass[main.length]?.[index] ?? -Math.PI / 2 + index * Math.PI * 2 / main.length;
-    const minimumRadius = main.length > 4 ? main.length * clearance / Math.PI : 0;
-    const rx = Math.max(minimumRadius, Math.min(width * .42, 318));
-    const ry = Math.max(minimumRadius, Math.min(height * .37, 246));
-    points.set(topic.id, placeBubble(index,
-      center.x + Math.cos(angle) * rx,
-      center.y + Math.sin(angle) * ry,
-      angle, clearance,
-    ));
-  });
-  for (const topic of displayedTopics) {
-    const parent = points.get(topic.id);
-    const children = visibleChildren.get(topic.id) ?? [];
-    const spread = Math.min(2.75, .9 + children.length * .35);
-    const distance = Math.min(260, 140 + children.length * 12);
-    children.forEach((child, indexInBranch) => {
-      const bend = children.length === 1 ? ((topic.depth ?? 1) % 2 ? .23 : -.23) : 0;
-      const fraction = children.length === 1 ? .5 : indexInBranch / (children.length - 1);
-      const angle = parent.angle + (fraction - .5) * spread + bend;
-      const gap = distance + (indexInBranch % 2) * 24;
-      points.set(child.id, placeBubble(index,
-        parent.x + Math.cos(angle) * gap,
-        parent.y + Math.sin(angle) * gap,
-        angle, clearance,
-      ));
-    });
-  }
-  return points;
-}
-
 function makeNode(topic, central = false) {
   const button = element("button", central ? "node central" : "node");
   button.type = "button";
@@ -272,7 +228,9 @@ function measureGraph() {
   measuredWidth = width;
   measuredHeight = height;
   if (nodeButtons.size && width && height) {
-    const points = networkLayout(width, height);
+    const points = layoutNetwork({
+      focusId: graph.focus.id, childrenByParent: visibleChildren, topics: displayedTopics, width, height,
+    });
     nodePositions = new Map();
     for (const [id, button] of nodeButtons) {
       const { x, y } = points.get(id);
