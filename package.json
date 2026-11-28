@@ -7,10 +7,12 @@
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs"
   },
-  "dependencies": {
-    "three": "0.187.0"
-  },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "dompurify": "3.5.0",
+    "marked": "18.3.0"
   }
 }

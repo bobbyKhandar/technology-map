@@ -1,18 +1,12 @@
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
-import { buildMap3D } from "./build-map-3d.mjs";
+import { build } from "esbuild";
+import { readSiteAssets } from "./assets.mjs";
 
 const root = new URL("../", import.meta.url);
 const from = (path) => new URL(path, root);
-const read = (path) => readFile(from(path), "utf8");
-const [entry, seed, html, style, script, layout, manifest, font, spatialScript] = await Promise.all([
-  read("worker/index.js"), read("worker/seed.js"), read("web/index.html"),
-  read("web/map.css"), read("web/map.js"), read("web/map-layout.js"), read(".openai/hosting.json"),
-  readFile(from("web/fonts/manrope-latin.woff2"), "base64"),
-  buildMap3D(),
+const [assets, manifest] = await Promise.all([
+  readSiteAssets(), readFile(from(".openai/hosting.json"), "utf8"),
 ]);
-const seedImport = 'import { seedRevision, movedBranches, seedTopics, seedDependencies } from "./seed.js";';
-if (!entry.includes(seedImport)) throw new Error("The Worker must import the starter topics.");
-const bundled = entry.replace(seedImport, () => seed.replace(/^export /gm, ""));
 const config = {
   name: "technology-map",
   main: "index.js",
@@ -25,9 +19,17 @@ const config = {
   }],
 };
 
+const worker = await build({
+  stdin: {
+    contents: 'import { createWorker } from "./worker/index.js";\nexport default createWorker(' + JSON.stringify(assets) + ');',
+    resolveDir: root.pathname,
+    sourcefile: "technology-map-worker.js",
+  },
+  bundle: true, format: "esm", platform: "neutral", target: "es2022", legalComments: "eof", write: false,
+});
 await Promise.all([mkdir(from("dist/server/"), { recursive: true }), mkdir(from("dist/.openai/"), { recursive: true })]);
 await Promise.all([
-  writeFile(from("dist/server/index.js"), bundled + "\nexport default createWorker(" + JSON.stringify({ html, style, script, layout, font, spatialScript }) + ");\n"),
+  writeFile(from("dist/server/index.js"), worker.outputFiles[0].text),
   writeFile(from("dist/server/wrangler.json"), JSON.stringify(config, null, 2) + "\n"),
   writeFile(from("dist/.openai/hosting.json"), manifest),
   cp(from("drizzle/"), from("dist/drizzle/"), { recursive: true }),
