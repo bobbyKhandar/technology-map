@@ -81,21 +81,43 @@ button { cursor: pointer; }
 .map-panel.is-fullscreen .contract-icon { display: block; }
 .map-board {
   container-type: inline-size;
-  min-height: 435px;
-  padding: clamp(26px, 4.4vw, 58px) clamp(19px, 3vw, 44px);
-  overflow: auto;
+  position: relative;
+  height: clamp(420px, 58vh, 650px);
+  overflow: clip;
   background: #fffefa;
 }
+.map-board.is-pannable {
+  touch-action: none;
+  cursor: grab;
+  background-image: radial-gradient(circle, #78897935 1px, transparent 1.15px);
+  background-size: 20px 20px;
+}
+.map-board.is-dragging, .map-board.is-dragging * { cursor: grabbing; user-select: none; }
+.map-board:focus-visible { outline-offset: -4px; }
+.map-board > .button { margin-inline: 20px; }
+.map-controls {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 13px; border-top: 1px solid var(--line);
+}
+.map-controls .button { flex-shrink: 0; }
+.map-zoom {
+  display: flex; align-items: center; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--ink); font-weight: 760; font-size: .8125rem; font-variant-numeric: tabular-nums;
+}
+.map-zoom button { width: 40px; min-height: 40px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; }
+.map-zoom button:not(:disabled):hover { background: #eef2ed; }
+.map-zoom button:disabled { opacity: .4; cursor: default; }
+#zoom-value { min-width: 4.25ch; text-align: center; }
+.map-status { margin: 0; padding: 8px 13px 10px; color: #713c28; font-size: .875rem; }
 .mind-tree {
   --vertical-map: 0;
   --pill-width: clamp(108px, 9.6vw, 150px);
   --edge-gap: clamp(17px, 2vw, 31px);
-  position: relative;
+  position: absolute; inset: 0 auto auto 0; width: max-content; transform-origin: top left;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   min-height: 320px;
-  min-width: max-content;
   gap: var(--edge-gap);
 }
 .map-links { position: absolute; width: 100%; height: 100%; inset: 0; pointer-events: none; z-index: 0; overflow: visible; fill: none; }
@@ -119,8 +141,7 @@ button { cursor: pointer; }
   border-radius: 100vmax; background: var(--node-fill); color: var(--node-ink);
   box-shadow: 0 2px 5px #27314512;
 }
-.branch-tree[data-depth="2"] > .map-node,
-.branch-tree[data-depth="3"] > .map-node { background: color-mix(in srgb, var(--node-fill) 76%, #fffefa); }
+.branch-tree:not([data-depth="1"]) > .map-node { background: color-mix(in srgb, var(--node-fill) 76%, #fffefa); }
 .root-card {
   --node-fill: #253649;
   --node-ink: #f9fbff;
@@ -137,20 +158,21 @@ button { cursor: pointer; }
 .root-card .node-title { min-height: 51px; padding: 10px 13px; font-size: .94rem; }
 .node-title:hover, .node-title.selected-topic, .explore:hover { background: #ffffff3d; }
 .node-title.selected-topic { box-shadow: inset 0 0 0 2px currentColor; }
-.explore { flex: 0 0 27px; justify-content: center; padding: 0 6px 0 2px; border-left: 1px solid #212d3b24; border-radius: 0 100vmax 100vmax 0; }
+.explore { flex: 0 0 29px; justify-content: center; padding: 0 6px 0 2px; background: none; border: 0; border-left: 1px solid #212d3b24; border-radius: 0 100vmax 100vmax 0; }
 .explore .icon { width: 14px; height: 14px; }
+.explore[aria-busy="true"] { cursor: progress; opacity: .55; }
 @container (max-width: 910px) {
-  .branch-tree[data-depth="3"] { display: none; }
   .mind-tree { --pill-width: clamp(100px, 13cqw, 136px); }
+  .branch-tree.preview-depth { display: none; }
 }
 @container (max-width: 650px) {
   .mind-tree {
-    --vertical-map: 1; --edge-gap: 10px; --pill-width: min(100%, 230px);
-    min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 13px;
+    --vertical-map: 1; --edge-gap: 10px; --pill-width: clamp(180px, 66cqw, 230px);
+    min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 13px;
   }
-  .root-card { order: -1; align-self: flex-start; margin-left: 12px; width: min(100%, 230px); }
+  .root-card { order: -1; margin-left: 12px; width: var(--pill-width); }
   .chart-side { display: contents; }
-  .chart-side.left .branch-tree, .branch-tree { flex-direction: column; align-items: stretch; }
+  .chart-side.left .branch-tree, .branch-tree { flex-direction: column; align-items: flex-start; }
   .branch-tree[data-depth="1"] { margin-left: 34px; }
   .branch-descendants { margin-left: 22px; gap: 8px; }
   .map-node { min-height: 43px; }
@@ -160,8 +182,7 @@ button { cursor: pointer; }
 }
 .board-message { display: grid; place-items: center; min-height: 240px; margin: 0; color: var(--quiet); text-align: center; }
 .map-panel.is-fullscreen { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; display: flex; flex-direction: column; }
-.map-panel.is-fullscreen .map-board { flex: 1; min-height: 0; display: grid; align-items: safe center; }
-.map-panel.is-fullscreen .mind-tree { width: min(100%, 1440px); margin-inline: auto; }
+.map-panel.is-fullscreen .map-board { flex: 1; min-height: 0; }
 .map-panel.fallback-fullscreen { position: fixed; inset: 0; z-index: 5; height: 100dvh; }
 body.fullscreen-lock { overflow: hidden; }
 
@@ -211,7 +232,6 @@ body.fullscreen-lock { overflow: hidden; }
 
 @media (max-width: 1030px) {
   .workspace { grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr); padding-inline: 22px; gap: 20px; }
-  .map-board { padding: 25px; }
 }
 
 @media (max-width: 759px) {
@@ -222,7 +242,7 @@ body.fullscreen-lock { overflow: hidden; }
   .modes { margin-bottom: 14px; }
   .mode { min-height: 44px; padding-inline: 13px; }
   .map-heading { padding: 15px; }
-  .map-board { min-height: 405px; padding: 23px 18px; }
+  .map-board { height: clamp(350px, 52svh, 490px); }
   .icon-button { width: 44px; min-height: 44px; }
   .workspace[data-view="note"] .map-column { display: none; }
   .note-panel { min-height: calc(100dvh - 165px); padding: 20px; }
@@ -235,7 +255,8 @@ body.fullscreen-lock { overflow: hidden; }
   .wordmark { gap: 7px; font-size: .9rem; }
   .connect { padding-inline: 7px; font-size: .75rem; }
   .connect .icon { display: none; }
-  .map-board { padding-inline: 14px; }
+  .map-controls { flex-wrap: wrap; padding-inline: 8px; }
+  .map-controls .button { padding-inline: 8px; }
   .note-panel { padding-inline: 16px; }
 }
 
@@ -244,4 +265,4 @@ body.fullscreen-lock { overflow: hidden; }
   .connect { padding-inline: 8px; font-size: .8rem; }
 }
 
-@media (pointer: coarse) { .button { min-height: 44px; } }
+@media (pointer: coarse) { .button, .map-zoom button { min-height: 44px; } }

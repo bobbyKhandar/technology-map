@@ -1,9 +1,11 @@
+import { createMapCamera } from "./map-camera.js";
+
 const svgNamespace = "http://www.w3.org/2000/svg";
 const tones = ["yellow", "orange", "teal", "violet", "blue", "rose"];
-let disconnectPrevious;
 
-export function renderTree(board, graph, selectedId, { makeLink, icon }) {
-  disconnectPrevious?.();
+export function renderTree(board, initialGraph, selectedId, { makeLink, icon, controls, status, readChildren }) {
+  let graph = initialGraph;
+  const requests = new AbortController();
   const tree = document.createElement("div");
   tree.className = "mind-tree";
   const paths = document.createElementNS(svgNamespace, "svg");
@@ -15,77 +17,150 @@ export function renderTree(board, graph, selectedId, { makeLink, icon }) {
     return column;
   });
   const cards = new Map();
-  const hierarchy = [];
-  const childrenByParent = new Map();
-  for (const topic of graph.descendants) {
-    const children = childrenByParent.get(topic.parentId) ?? [];
-    children.push(topic);
-    childrenByParent.set(topic.parentId, children);
+  const loaded = new Map();
+  const collapsed = new Set();
+  const pending = new Set();
+  const camera = createMapCamera(board, tree, controls);
+  let center;
+  let preview;
+  let dependencies;
+
+  function message(text = "") {
+    status.hidden = !text;
+    status.textContent = text;
   }
 
-  function card(topic, center = false) {
-    const wrapper = document.createElement("div");
-    wrapper.className = center ? "map-node root-card" : "map-node";
-    const route = { focus: graph.focus.id, mode: graph.mode, note: topic.id };
-    const note = makeLink(route, "node-title", topic.name, "note");
-    if (topic.id === selectedId) {
-      note.classList.add("selected-topic");
-      note.setAttribute("aria-current", "true");
+  async function toggle(topic) {
+    const id = topic.id;
+    if (pending.has(id)) return;
+    message();
+    if (loaded.has(id) && !collapsed.has(id)) {
+      collapsed.add(id);
+    } else {
+      pending.add(id);
+      const button = cards.get(id).button;
+      button.setAttribute("aria-busy", "true");
+      try {
+        loaded.set(id, await readChildren(id, graph.mode, requests.signal));
+        if (requests.signal.aborted) return;
+        collapsed.delete(id);
+      } catch {
+        if (!requests.signal.aborted) message("Couldn’t load branches for " + topic.name + ". Try again.");
+        return;
+      } finally {
+        pending.delete(id);
+        cards.get(id)?.button?.removeAttribute("aria-busy");
+      }
     }
-    wrapper.append(note);
-    if (topic.hasChildren && !center) {
-      const explore = makeLink({ focus: topic.id, mode: graph.mode }, "explore", "");
-      explore.setAttribute("aria-label", "Explore " + topic.name);
-      explore.title = "Explore " + topic.name;
-      explore.append(icon("map"));
-      wrapper.append(explore);
-    }
-    cards.set(topic.id, wrapper);
-    return wrapper;
+    drawTree(id);
   }
 
-  function branch(topic, depth, tone, side) {
+  function card(topic, root = false) {
+    const node = document.createElement("div");
+    node.className = root ? "map-node root-card" : "map-node";
+    const note = makeLink({ focus: graph.focus.id, mode: graph.mode, note: topic.id }, "node-title", topic.name, "note");
+    node.append(note);
+    let button;
+    if (topic.hasChildren && !root) {
+      const expanded = loaded.has(topic.id) && !collapsed.has(topic.id);
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "explore";
+      button.title = (expanded ? "Collapse " : "Explore ") + topic.name;
+      button.setAttribute("aria-label", button.title);
+      button.setAttribute("aria-expanded", expanded);
+      if (pending.has(topic.id)) button.setAttribute("aria-busy", "true");
+      button.append(icon(expanded ? "minus" : "plus"));
+      button.addEventListener("click", () => toggle(topic));
+      node.append(button);
+    }
+    cards.set(topic.id, { node, note, button, parentId: topic.parentId });
+    return node;
+  }
+
+  function branch(topic, tone, side, depth, fromPreview = false) {
     const group = document.createElement("div");
     group.className = "branch-tree";
-    group.dataset.depth = depth;
     group.dataset.tone = tone;
+    group.dataset.depth = depth;
+    group.classList.toggle("preview-depth", depth >= 3 && fromPreview);
     group.append(card(topic));
-    hierarchy.push({ from: topic.parentId, to: topic.id, side });
-    const children = childrenByParent.get(topic.id) ?? [];
+    cards.get(topic.id).side = side;
+    const fetched = loaded.get(topic.id);
+    const children = collapsed.has(topic.id) ? [] : fetched?.children ?? preview.get(topic.id) ?? [];
     if (children.length) {
+      for (const edge of fetched?.visibleDependencies ?? []) dependencies.set(edge.sourceId + "/" + edge.targetId, edge);
       const descendants = document.createElement("div");
       descendants.className = "branch-descendants";
-      descendants.append(...children.map((node) => branch(node, depth + 1, tone, side)));
+      for (const node of children) descendants.append(branch(node, tone, side, depth + 1, !fetched));
       group.append(descendants);
     }
     return group;
   }
 
-  const center = card(graph.focus, true);
-  const leftCount = Math.floor((graph.children.length + 1) / 2);
-  graph.children.forEach((topic, index) => {
-    const side = graph.children.length > 1 && index < leftCount ? 0 : 1;
-    sides[side].append(branch(topic, 1, tones[index % tones.length], side));
-  });
-  tree.append(paths, sides[0], center, sides[1]);
+  function select(id) {
+    selectedId = id;
+    for (const [topicId, { note }] of cards) {
+      const selected = topicId === selectedId;
+      note.classList.toggle("selected-topic", selected);
+      if (selected) note.setAttribute("aria-current", "true");
+      else note.removeAttribute("aria-current");
+    }
+  }
+
+  function drawTree(pinId) {
+    const pinned = cards.get(pinId);
+    const at = pinned && camera.pin(pinned.node);
+    const active = document.activeElement;
+    const focus = [...cards].find(([, card]) => active === card.button || active === card.note);
+    const useButton = focus?.[1].button === active;
+
+    cards.clear();
+    preview = new Map();
+    dependencies = new Map(graph.visibleDependencies.map((edge) => [edge.sourceId + "/" + edge.targetId, edge]));
+    for (const topic of graph.descendants) {
+      const children = preview.get(topic.parentId) ?? [];
+      children.push(topic);
+      preview.set(topic.parentId, children);
+    }
+    center = card(graph.focus, true);
+    const columns = [[], []];
+    const leftCount = Math.ceil(graph.children.length / 2);
+    graph.children.forEach((topic, index) => {
+      const side = graph.children.length > 1 && index < leftCount ? 0 : 1;
+      columns[side].push(branch(topic, tones[index % tones.length], side, 1));
+    });
+    sides.forEach((column, index) => column.replaceChildren(...columns[index]));
+    tree.replaceChildren(paths, sides[0], center, sides[1]);
+    select(selectedId);
+    const pin = at && cards.get(pinId);
+    drawLinks(pin && { node: pin.node, at });
+    const focused = focus && cards.get(focus[0]);
+    if (focused) (useButton ? focused.button : focused.note)?.focus({ preventScroll: true });
+  }
+
+  board.classList.add("is-pannable");
   board.replaceChildren(tree);
 
-  function drawLinks() {
+  function drawLinks(pin) {
     if (!tree.isConnected || !tree.offsetWidth) return;
-    const area = tree.getBoundingClientRect();
     const vertical = getComputedStyle(tree).getPropertyValue("--vertical-map").trim() === "1";
+    camera.layout(center, vertical, pin);
+    const area = tree.getBoundingClientRect();
+    const scale = camera.scale;
     const boxes = new Map();
-    for (const [id, node] of cards) {
+    for (const [id, { node }] of cards) {
       if (!node.offsetWidth || !node.offsetHeight) continue;
       const box = node.getBoundingClientRect();
       boxes.set(id, {
-        left: box.left - area.left, right: box.right - area.left,
-        top: box.top - area.top, bottom: box.bottom - area.top,
-        x: (box.left + box.right) / 2 - area.left, y: (box.top + box.bottom) / 2 - area.top,
+        left: (box.left - area.left) / scale, right: (box.right - area.left) / scale,
+        top: (box.top - area.top) / scale, bottom: (box.bottom - area.top) / scale,
+        x: ((box.left + box.right) / 2 - area.left) / scale,
+        y: ((box.top + box.bottom) / 2 - area.top) / scale,
         color: getComputedStyle(node).getPropertyValue("--edge"),
       });
     }
-    paths.setAttribute("viewBox", "0 0 " + area.width + " " + area.height);
+    paths.setAttribute("viewBox", "0 0 " + area.width / scale + " " + area.height / scale);
     const createPath = (geometry, color, kind) => {
       const path = document.createElementNS(svgNamespace, "path");
       path.setAttribute("d", geometry);
@@ -95,8 +170,8 @@ export function renderTree(board, graph, selectedId, { makeLink, icon }) {
     };
 
     const curves = [];
-    for (const { from, to, side } of hierarchy) {
-      const source = boxes.get(from);
+    for (const [to, { parentId, side }] of cards) {
+      const source = boxes.get(parentId);
       const target = boxes.get(to);
       if (!source || !target) continue;
       if (vertical) {
@@ -115,7 +190,7 @@ export function renderTree(board, graph, selectedId, { makeLink, icon }) {
       }
     }
     if (!vertical) {
-      for (const { sourceId, targetId } of graph.visibleDependencies) {
+      for (const { sourceId, targetId } of dependencies.values()) {
         const a = boxes.get(sourceId);
         const b = boxes.get(targetId);
         if (!a || !b) continue;
@@ -128,9 +203,20 @@ export function renderTree(board, graph, selectedId, { makeLink, icon }) {
     }
     paths.replaceChildren(...curves);
   }
-  const observer = new ResizeObserver(drawLinks);
+  drawTree();
+  const observer = new ResizeObserver(() => drawLinks());
   observer.observe(board);
   observer.observe(tree);
-  disconnectPrevious = () => observer.disconnect();
-  drawLinks();
+  return {
+    select,
+    update(next) { graph = next; drawTree(); },
+    destroy() {
+      requests.abort();
+      camera.destroy();
+      observer.disconnect();
+      board.classList.remove("is-pannable", "is-dragging");
+      board.style.backgroundPosition = "";
+      message();
+    },
+  };
 }

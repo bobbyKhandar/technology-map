@@ -18,6 +18,9 @@
     <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m13 6 5 5m-11 7 4-1L21 7l-4-4L7 13l-1 5ZM4 21h16"/></symbol>
     <symbol id="icon-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
     <symbol id="icon-contract" viewBox="0 0 24 24"><path d="M4 9h5V4m11 5h-5V4m5 11h-5v5M4 15h5v5"/></symbol>
+    <symbol id="icon-center" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
+    <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
     <symbol id="icon-back" viewBox="0 0 24 24"><path d="m11 6-6 6 6 6m-6-6h14"/></symbol>
     <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M20 16H8l-4 4V4h16ZM8 8h8m-8 4h6"/></symbol>
   </svg>
@@ -59,9 +62,19 @@
             <svg class="icon contract-icon" aria-hidden="true"><use href="#icon-contract"/></svg>
           </button>
         </div>
-        <div class="map-board" id="map-board" aria-busy="true">
+        <div class="map-board" id="map-board" role="region" aria-label="Mind map canvas" aria-describedby="map-keys" aria-busy="true" tabindex="0">
           <p class="board-message" role="status">Loading the map…</p>
         </div>
+        <div class="map-controls" id="map-controls" hidden>
+          <div class="map-zoom" role="group" aria-label="Map zoom">
+            <button class="icon-button" id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out"><svg class="icon" aria-hidden="true"><use href="#icon-minus"/></svg></button>
+            <span id="zoom-value">100%</span>
+            <button class="icon-button" id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg></button>
+          </div>
+          <button class="button" id="center-map" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-center"/></svg>Return to center</button>
+        </div>
+        <p id="map-status" class="map-status" role="status" hidden></p>
+        <p id="map-keys" class="sr-only">Drag or scroll to move. Pinch to zoom. On the keyboard, use arrow keys to move, plus and minus to zoom, and Home to return to center.</p>
       </section>
     </div>
 

@@ -13,6 +13,10 @@ const searchResults = $("search-results");
 const fullscreenButton = $("fullscreen");
 let branch;
 let branchKey;
+let mapTree;
+const controls = {
+  reset: $("center-map"), zoomIn: $("zoom-in"), zoomOut: $("zoom-out"), zoomValue: $("zoom-value"),
+};
 let routeSequence = 0;
 let routeRequest;
 let searchTimer;
@@ -92,6 +96,21 @@ function routeToTopic(topic) {
 }
 
 function renderMap(value, selectedId) {
+  const sameRoot = branch?.focus.id === value.focus.id && branch.mode === value.mode;
+  if (mapTree && sameRoot) {
+    if (JSON.stringify(branch) !== JSON.stringify(value)) mapTree.update(value);
+    mapTree.select(selectedId);
+  } else {
+    mapTree?.destroy();
+    mapTree = renderTree(board, value, selectedId, {
+      makeLink: mapLink, icon: symbol, controls, status: $("map-status"),
+      readChildren: (focus, mode, signal) => request(
+        "/api/graph?" + new URLSearchParams({ focus, mode }), { signal },
+      ),
+    });
+  }
+  branch = value;
+  $("map-controls").hidden = false;
   $("map-title").textContent = value.focus.name;
   document.title = value.focus.id === root ? "Technology Map" : value.focus.name + " · Technology Map";
   const breadcrumbs = value.breadcrumbs.length > 1 ? value.breadcrumbs.slice(0, -1).flatMap((topic, index) => {
@@ -102,7 +121,6 @@ function renderMap(value, selectedId) {
   }) : [];
   $("breadcrumbs").replaceChildren(...breadcrumbs);
 
-  renderTree(board, value, selectedId, { makeLink: mapLink, icon: symbol });
   board.setAttribute("aria-busy", "false");
 
   for (const link of document.querySelectorAll("[data-mode-link]")) {
@@ -178,7 +196,6 @@ async function renderRoute({ focusTarget } = {}) {
   try {
     const { graph, details, note } = await readView(requested, routeRequest.signal);
     if (token !== routeSequence) return;
-    branch = graph;
     branchKey = graph.focus.id + "/" + graph.mode;
     if (graph.mode !== requested.mode) {
       history.replaceState(null, "", mapUrl({ ...requested, mode: graph.mode }));
@@ -199,6 +216,9 @@ async function renderRoute({ focusTarget } = {}) {
   } catch (error) {
     if (token !== routeSequence) return;
     branch = null;
+    mapTree?.destroy();
+    mapTree = null;
+    $("map-controls").hidden = true;
     notes.clear();
     workspace.dataset.view = "map";
     board.setAttribute("aria-busy", "false");
@@ -344,10 +364,7 @@ async function refreshVisibleMap() {
     const { graph, details, note } = await readView(route);
     if (sequence !== routeSequence) return;
     if (JSON.stringify(graph) !== JSON.stringify(branch)) {
-      const activeLink = board.contains(document.activeElement) ? document.activeElement.href : null;
-      branch = graph;
       renderMap(graph, route.note ?? note?.topicId);
-      if (activeLink) [...board.querySelectorAll("a")].find((item) => item.href === activeLink)?.focus({ preventScroll: true });
     }
     if (workspace.dataset.view === "note") showNoteDetails(graph, details, note, route.note);
   } catch {
