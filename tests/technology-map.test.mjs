@@ -336,3 +336,41 @@ test("an unavailable legacy database cannot mark an owner as migrated", async ()
   await assert.rejects(store.ensureCatalog(), /D1 binding/);
   assert.equal(await postgres.rpc("tm_has_catalog", { p_owner: "missing-legacy" }), false);
 });
+
+test("opening a view batches the colored branch preview and selected note into one database call", async () => {
+  const { ownerId, request } = await fixture();
+  await request("/api/graph");
+  const calls = [];
+  const worker = (await import(entry)).createWorker({});
+  const response = await worker.fetch(new Request("https://map.example.test/api/view?focus=software-engineering&note=programming", {
+    headers: { "oai-authenticated-user-id": ownerId },
+  }), { MAP_RPC: async (name, args) => {
+    calls.push(name);
+    return postgres.rpc(name, args);
+  } });
+  assert.equal(response.status, 200);
+  const view = await response.json();
+  assert.deepEqual(calls, ["tm_read_view"]);
+  assert.equal(view.graph.children.length, 4);
+  assert.ok(view.graph.descendants.some(({ depth }) => depth === 3));
+  assert.ok(view.graph.descendants.every(({ depth }) => depth <= 3));
+  assert.equal(view.details.focus.id, "programming");
+  assert.match(view.note.body, /Data Structures/);
+  assert.ok(view.note.draftScope);
+  assert.ok(!view.graph.descendants.some(({ id }) => id === "promise-reactions"));
+});
+
+test("polling a saved note uses only the note query", async () => {
+  const { ownerId, request } = await fixture();
+  await request("/api/graph");
+  const calls = [];
+  const worker = (await import(entry)).createWorker({});
+  const response = await worker.fetch(new Request("https://map.example.test/api/note?topic=programming", {
+    headers: { "oai-authenticated-user-id": ownerId },
+  }), { MAP_RPC: async (name, args) => {
+    calls.push(name);
+    return postgres.rpc(name, args);
+  } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls, ["tm_read_note"]);
+});

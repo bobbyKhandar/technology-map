@@ -61,99 +61,6 @@ export function createSupabaseRpc(env) {
   };
 }
 
-class Catalog {
-  constructor(snapshot) {
-    this.topics = new Map(snapshot.topics.map((topic) => [topic.id, topic]));
-    this.dependencies = snapshot.dependencies;
-    this.placements = new Map(MODES.map((mode) => [mode, new Map()]));
-    this.children = new Map(MODES.map((mode) => [mode, new Map()]));
-    for (const placement of snapshot.placements) {
-      const { mode, topic_id: id, parent_id: parent } = placement;
-      this.placements.get(mode).set(id, placement);
-      if (parent === null) continue;
-      const byParent = this.children.get(mode);
-      const siblings = byParent.get(parent) ?? [];
-      siblings.push(placement);
-      byParent.set(parent, siblings);
-    }
-    for (const family of this.children.values()) {
-      for (const siblings of family.values()) {
-        siblings.sort((a, b) => a.position - b.position
-          || this.topics.get(a.topic_id).name.localeCompare(this.topics.get(b.topic_id).name)
-          || a.topic_id.localeCompare(b.topic_id));
-      }
-    }
-  }
-
-  modeFor(id, preferred) {
-    return (preferred && this.placements.get(preferred).has(id)) ? preferred
-      : MODES.find((mode) => this.placements.get(mode).has(id));
-  }
-
-  topic(id, preferred) {
-    const row = this.topics.get(id);
-    const mode = this.modeFor(id, preferred);
-    if (!row || !mode) return null;
-    return {
-      id, mode, modes: MODES.filter((track) => this.placements.get(track).has(id)),
-      name: row.name, description: row.description, resources: row.resources,
-      parentId: this.placements.get(mode).get(id).parent_id,
-      hasChildren: this.children.get(mode).has(id),
-    };
-  }
-
-  breadcrumbs(id, mode) {
-    const tree = this.placements.get(mode);
-    const path = [];
-    const seen = new Set();
-    for (let at = id; at !== null; at = tree.get(at).parent_id) {
-      if (seen.has(at) || !tree.has(at)) throw new Error("Invalid map ancestry.");
-      seen.add(at);
-      path.push({ id: at, name: this.topics.get(at).name, mode, modes: MODES.filter((track) => this.placements.get(track).has(at)) });
-    }
-    return path.reverse();
-  }
-
-  branch(id, preferred, levels) {
-    const focus = this.topic(id, preferred);
-    if (!focus) throw new MapError("Topic not found. Search the map for its name.", 404);
-    const { mode } = focus;
-    const children = this.children.get(mode);
-    const visible = new Set([id]);
-    const descendants = [];
-    let active = [id];
-    let directChildren = [];
-    for (let depth = 1; active.length && (levels === -1 || depth <= levels); depth++) {
-      active = active.flatMap((parent) => (children.get(parent) ?? []).map((placement) => placement.topic_id));
-      for (const child of active) visible.add(child);
-      if (depth === 1) directChildren = active.map((child) => this.topic(child, mode));
-      else descendants.push(...active.map((child) => ({ ...this.topic(child, mode), depth })));
-    }
-    const sort = (a, b) => a.name.localeCompare(b.name);
-    return {
-      focus, mode, breadcrumbs: this.breadcrumbs(id, mode), children: directChildren, descendants,
-      dependencies: this.dependencies.filter((edge) => edge.source_id === id)
-        .map((edge) => this.topic(edge.target_id, mode)).sort(sort),
-      dependents: this.dependencies.filter((edge) => edge.target_id === id)
-        .map((edge) => this.topic(edge.source_id, mode)).sort(sort),
-      visibleDependencies: this.dependencies.filter((edge) => visible.has(edge.source_id) && visible.has(edge.target_id))
-        .map(({ source_id: sourceId, target_id: targetId }) => ({ sourceId, targetId })),
-    };
-  }
-
-  search(query, mode) {
-    const key = nameKey(query);
-    if (!key) return { matches: [] };
-    const matches = [...this.topics.values()].filter((topic) => topic.normalized_name.includes(key));
-    matches.sort((a, b) => Number(b.normalized_name === key) - Number(a.normalized_name === key)
-      || a.normalized_name.length - b.normalized_name.length || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    return { matches: matches.slice(0, 25).map(({ id }) => {
-      const topic = this.topic(id, mode);
-      return { ...topic, path: this.breadcrumbs(id, topic.mode).map((node) => node.name) };
-    }) };
-  }
-}
-
 export class MindStore {
   constructor(env, owner) {
     this.owner = owner;
@@ -174,23 +81,30 @@ export class MindStore {
     if (!await this.query("tm_has_catalog")) await this.importLegacy();
   }
 
-  async catalog() {
-    let snapshot = await this.query("tm_read_catalog");
-    if (!snapshot) {
-      await this.importLegacy();
-      snapshot = await this.query("tm_read_catalog");
-    }
-    if (!snapshot) throw new Error("Catalog import did not complete.");
-    return new Catalog(snapshot);
+  async lookup(name, args, { catalogAware = false } = {}) {
+    const result = await this.query(name, args);
+    if (result !== null) return result;
+    if (!catalogAware && await this.query("tm_has_catalog")) return null;
+    await this.importLegacy();
+    return this.query(name, args);
   }
 
-  async branch(id = ROOT, { mode = null, levels = 1 } = {}) {
-    return (await this.catalog()).branch(id, mode, levels);
+  async view(id = ROOT, { mode = null, levels = 3, preview = 2, note = null, includeNote = true } = {}) {
+    const result = await this.lookup("tm_read_view", {
+      p_id: id, p_mode: mode, p_levels: levels, p_preview: preview, p_note: note, p_note_view: includeNote,
+    }, { catalogAware: true });
+    if (!result?.graph) throw new MapError("Topic not found. Search the map for its name.", 404);
+    return result;
+  }
+
+  async branch(id, { mode = null, levels = 1 } = {}) {
+    const { graph } = await this.view(id, { mode, levels, preview: null, includeNote: false });
+    return graph;
   }
 
   async search(query, mode) {
     if (!query) return { matches: [] };
-    return (await this.catalog()).search(query, mode);
+    return this.lookup("tm_search_map", { p_query: nameKey(query), p_mode: mode }, { catalogAware: true });
   }
 
   async addTopic(args) {
@@ -199,30 +113,27 @@ export class MindStore {
     const description = inputText(args.description, "Description", 2000, { optional: true });
     const links = resources(args.resources);
     const mode = modeValue(args.mode);
-    await this.ensureCatalog();
-    const result = await this.query("tm_add_topic", {
+    const result = await this.lookup("tm_add_topic", {
       p_mode: mode, p_parent: parent, p_id: crypto.randomUUID(), p_name: name,
       p_key: nameKey(name), p_description: description, p_resources: links,
     });
     if (!result) throw new MapError("Parent topic not found in that map.", 404);
-    const catalog = await this.catalog();
-    return { topic: catalog.topic(result.id, result.mode), created: result.created };
+    const { focus: topic } = await this.branch(result.id, { mode: result.mode });
+    return { topic, created: result.created };
   }
 
   async addDependency(args) {
     const source = inputText(args.sourceId, "Source topic ID", 128);
     const target = inputText(args.targetId, "Required topic ID", 128);
     if (source === target) throw new MapError("A topic cannot depend on itself.");
-    await this.ensureCatalog();
-    const result = await this.query("tm_add_dependency", { p_source: source, p_target: target });
+    const result = await this.lookup("tm_add_dependency", { p_source: source, p_target: target });
     if (!result) throw new MapError("One or both topics could not be found.", 404);
     return result;
   }
 
   async readNote(topic) {
     const id = inputText(topic, "Topic ID", 128);
-    await this.ensureCatalog();
-    const result = await this.query("tm_read_note", { p_topic: id });
+    const result = await this.lookup("tm_read_note", { p_topic: id });
     if (!result) throw new MapError("Topic note not found.", 404);
     return result;
   }
@@ -235,8 +146,7 @@ export class MindStore {
     if (!Number.isInteger(expectedRevision) || expectedRevision < 0 || expectedRevision >= 2147483647) {
       throw new MapError("Use the revision returned when you read the note.");
     }
-    await this.ensureCatalog();
-    const result = await this.query("tm_save_note", { p_topic: id, p_body: body, p_revision: expectedRevision });
+    const result = await this.lookup("tm_save_note", { p_topic: id, p_body: body, p_revision: expectedRevision });
     if (!result) throw new MapError("Topic note not found.", 404);
     return result;
   }

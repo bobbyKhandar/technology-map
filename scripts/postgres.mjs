@@ -9,6 +9,12 @@ export async function localPostgres(filename) {
     await db.exec("begin; create role anon; create role authenticated; create role service_role bypassrls;\n" + schema + "\ncommit;");
   }
 
+  const view = await db.query("select to_regprocedure('public.tm_read_view(text,text,text,bigint,integer,text,boolean)') as view");
+  if (!view.rows[0].view) {
+    const reads = await readFile(new URL("../supabase/technology-map-reads.sql", import.meta.url), "utf8");
+    await db.exec("begin;\n" + reads + "\ncommit;");
+  }
+
   async function rpc(procedure, args) {
     if (!/^tm_[a-z_]+$/.test(procedure)) throw new Error("Invalid database operation.");
     const keys = Object.keys(args);

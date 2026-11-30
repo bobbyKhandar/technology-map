@@ -1,3 +1,4 @@
+import { renderTree } from "./map-tree.js";
 import { createNoteEditor } from "./note-editor.js";
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +14,7 @@ const fullscreenButton = $("fullscreen");
 let branch;
 let branchKey;
 let routeSequence = 0;
+let routeRequest;
 let searchTimer;
 let searchRequest;
 let refreshingGraph = false;
@@ -77,7 +79,9 @@ async function request(path, options = {}) {
 }
 
 const notes = createNoteEditor(request);
-const readBranch = (focus, mode) => request("/api/graph?" + new URLSearchParams({ focus, mode }));
+const readView = ({ focus, mode, note }, signal) => request(
+  "/api/view?" + new URLSearchParams({ focus, mode, ...(note ? { note } : {}) }), { signal },
+);
 
 function routeToTopic(topic) {
   return {
@@ -98,32 +102,7 @@ function renderMap(value, selectedId) {
   }) : [];
   $("breadcrumbs").replaceChildren(...breadcrumbs);
 
-  const tree = html("div", "mind-tree");
-  const center = html("div", "root-card");
-  const rootNote = mapLink({ focus: value.focus.id, mode: value.mode, note: value.focus.id },
-    "node-title", value.focus.name, "note");
-  rootNote.prepend(symbol("note"));
-  center.append(rootNote);
-  const children = html("ul", "children");
-  for (const topic of value.children) {
-    const item = html("li", "child");
-    const card = html("div");
-    const note = mapLink({ focus: value.focus.id, mode: value.mode, note: topic.id }, "node-title", topic.name, "note");
-    if (topic.id === selectedId) {
-      note.classList.add("selected-topic");
-      note.setAttribute("aria-current", "true");
-    }
-    card.append(note);
-    if (topic.hasChildren) {
-      const explore = mapLink({ focus: topic.id, mode: value.mode }, "explore", "Explore");
-      explore.setAttribute("aria-label", "Explore " + topic.name);
-      card.append(explore);
-    }
-    item.append(card);
-    children.append(item);
-  }
-  tree.append(center, children);
-  board.replaceChildren(tree);
+  renderTree(board, value, selectedId, { makeLink: mapLink, icon: symbol });
   board.setAttribute("aria-busy", "false");
 
   for (const link of document.querySelectorAll("[data-mode-link]")) {
@@ -178,53 +157,55 @@ function renderNoteDetails(value) {
   ].filter(Boolean));
 }
 
+function showNoteDetails(graph, details, note, requestedId) {
+  if (note) {
+    notes.open(note.topicId, note);
+    renderNoteDetails(details ?? graph);
+    return;
+  }
+  notes.clear();
+  $("note-title").textContent = graph.descendants.find((topic) => topic.id === requestedId)?.name ?? "Note unavailable";
+  $("note-description").hidden = true;
+  $("note-links").replaceChildren(html("p", "note-description", "This note could not be loaded."));
+}
+
 async function renderRoute({ focusTarget } = {}) {
   const requested = fromUrl();
   const token = ++routeSequence;
-  const key = requested.focus + "/" + requested.mode;
-  const isNewBranch = branchKey !== key;
-  if (isNewBranch) board.setAttribute("aria-busy", "true");
+  routeRequest?.abort();
+  routeRequest = new AbortController();
+  board.setAttribute("aria-busy", "true");
   try {
-    const value = isNewBranch ? await readBranch(requested.focus, requested.mode) : branch;
+    const { graph, details, note } = await readView(requested, routeRequest.signal);
     if (token !== routeSequence) return;
-    branch = value;
-    branchKey = value.focus.id + "/" + value.mode;
-    if (value.mode !== requested.mode) {
-      history.replaceState(null, "", mapUrl({ ...requested, mode: value.mode }));
+    branch = graph;
+    branchKey = graph.focus.id + "/" + graph.mode;
+    if (graph.mode !== requested.mode) {
+      history.replaceState(null, "", mapUrl({ ...requested, mode: graph.mode }));
     }
-    workspace.dataset.mode = value.mode;
-    // A legacy link to a leaf opens its note on mobile as well.
-    const showNote = Boolean(requested.note || (requested.focus !== root && !value.focus.hasChildren));
+    workspace.dataset.mode = graph.mode;
+    const showNote = Boolean(requested.note || (requested.focus !== root && !graph.focus.hasChildren));
     workspace.dataset.view = showNote ? "note" : "map";
-    renderMap(value, requested.note);
-    $("back-to-map").href = mapUrl({ focus: value.focus.hasChildren ? value.focus.id : value.focus.parentId ?? root, mode: value.mode });
+    renderMap(graph, requested.note ?? (showNote ? graph.focus.id : null));
+    const mapFocus = graph.focus.hasChildren ? graph.focus.id : graph.focus.parentId ?? root;
+    $("back-to-map").href = mapUrl({ focus: mapFocus, mode: graph.mode });
+    if (showNote) showNoteDetails(graph, details, note, requested.note);
+    else notes.clear();
 
-    const noteId = requested.note ?? value.focus.id;
-    $("note-description").hidden = true;
-    $("note-links").replaceChildren();
-    $("note-title").textContent = value.children.find((topic) => topic.id === noteId)?.name ?? value.focus.name;
-    if (showNote || !narrow.matches) {
-      notes.open(noteId);
-      try {
-        const details = noteId === value.focus.id ? value : await readBranch(noteId, value.mode);
-        if (token !== routeSequence) return;
-        renderNoteDetails(details);
-      } catch (error) {
-        if (token !== routeSequence) return;
-        $("note-links").append(html("p", "note-description", error.message));
-      }
-    } else notes.clear();
-    if (focusTarget && token === routeSequence) {
+    if (focusTarget) {
       const target = (focusTarget === "note" || (narrow.matches && showNote)) ? $("note-title") : $("map-title");
       target.focus({ preventScroll: !narrow.matches });
     }
   } catch (error) {
     if (token !== routeSequence) return;
+    branch = null;
     notes.clear();
     workspace.dataset.view = "map";
     board.setAttribute("aria-busy", "false");
     board.replaceChildren(html("p", "board-message", error.message),
       mapLink({ mode: requested.mode }, "button", "Back to overview"));
+  } finally {
+    if (token === routeSequence) routeRequest = null;
   }
 }
 
@@ -354,25 +335,21 @@ function refreshVisibleNote() {
 }
 
 async function refreshVisibleMap() {
-  refreshVisibleNote();
-  if (!branch || refreshingGraph || document.visibilityState !== "visible" || fullscreenActive()) return;
+  if (!branch || routeRequest || refreshingGraph || document.visibilityState !== "visible" || fullscreenActive()) return;
   const sequence = routeSequence;
-  const { focus, mode, note } = fromUrl();
-  if (branchKey !== focus + "/" + mode) return;
+  const route = fromUrl();
+  if (branchKey !== route.focus + "/" + route.mode) return;
   refreshingGraph = true;
   try {
-    const [next, details] = await Promise.all([
-      readBranch(focus, mode),
-      note && note !== focus ? readBranch(note, mode) : null,
-    ]);
+    const { graph, details, note } = await readView(route);
     if (sequence !== routeSequence) return;
-    if (JSON.stringify(next) !== JSON.stringify(branch)) {
+    if (JSON.stringify(graph) !== JSON.stringify(branch)) {
       const activeLink = board.contains(document.activeElement) ? document.activeElement.href : null;
-      branch = next;
-      renderMap(next, note);
+      branch = graph;
+      renderMap(graph, route.note ?? note?.topicId);
       if (activeLink) [...board.querySelectorAll("a")].find((item) => item.href === activeLink)?.focus({ preventScroll: true });
     }
-    if (workspace.dataset.view === "note" || !narrow.matches) renderNoteDetails(details ?? next);
+    if (workspace.dataset.view === "note") showNoteDetails(graph, details, note, route.note);
   } catch {
     // Keep the current map and editor visible when a background read fails.
   } finally {
@@ -383,6 +360,5 @@ async function refreshVisibleMap() {
 window.addEventListener("popstate", () => renderRoute({ focusTarget: fromUrl().note ? "note" : "map" }));
 window.addEventListener("focus", refreshVisibleMap);
 document.addEventListener("visibilitychange", refreshVisibleMap);
-narrow.addEventListener("change", () => renderRoute());
 setInterval(refreshVisibleNote, 15000);
 renderRoute();

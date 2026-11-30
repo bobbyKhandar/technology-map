@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 
 const mapProcedures = new Set([
   "tm_has_catalog", "tm_read_catalog", "tm_import_catalog", "tm_add_topic",
-  "tm_add_dependency", "tm_read_note", "tm_save_note",
+  "tm_add_dependency", "tm_read_note", "tm_save_note", "tm_read_view", "tm_search_map",
 ]);
 
 function decodeDigest(hex) {

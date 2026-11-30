@@ -115,19 +115,22 @@ export function createNoteEditor(request) {
     }
   }
 
+  function ingest(note, incoming) {
+    if ((note.saved && incoming.revision <= note.saved.revision) || note.saving) return;
+    const firstRead = !note.saved;
+    if (isDirty(note) && note.draft !== incoming.body) {
+      note.conflict = incoming;
+      clearTimeout(note.timer);
+    } else accept(note, incoming);
+    if (firstRead) restoreDraft(note, incoming);
+    retainDraft(note);
+  }
+
   async function refresh(note = active) {
     if (!note || note.reading || note.saving) return;
     note.reading = true;
     try {
-      const result = await request("/api/note?" + new URLSearchParams({ topic: note.id }));
-      if ((note.saved && result.revision <= note.saved.revision) || note.saving) return;
-      const firstRead = !note.saved;
-      if (isDirty(note) && note.draft !== result.body) {
-        note.conflict = result;
-        clearTimeout(note.timer);
-      } else accept(note, result);
-      if (firstRead) restoreDraft(note, result);
-      retainDraft(note);
+      ingest(note, await request("/api/note?" + new URLSearchParams({ topic: note.id })));
     } catch {
       if (!note.saved) note.error = true;
     } finally {
@@ -136,15 +139,15 @@ export function createNoteEditor(request) {
     }
   }
 
-  function open(id) {
+  function open(id, snapshot) {
     let note = notes.get(id);
     if (!note) {
       note = { id, draft: "", saved: null };
       notes.set(id, note);
     }
     active = note;
+    ingest(note, snapshot);
     paint();
-    return refresh(note);
   }
 
   function schedule(note) {

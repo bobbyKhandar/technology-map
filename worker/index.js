@@ -68,6 +68,12 @@ const json = (body, status = 200) => Response.json(body, {
   status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
 });
 
+async function includeDraftScope(note, owner) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("technology-map-note/" + owner));
+  const draftScope = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return { ...note, draftScope };
+}
+
 function toolResult(data, summary = JSON.stringify(data)) {
   return { content: [{ type: "text", text: summary }], structuredContent: data };
 }
@@ -204,7 +210,7 @@ export function createWorker(assets) {
           "Referrer-Policy": "no-referrer",
         } });
       }
-      if (!["/api/graph", "/api/search", "/api/note"].includes(url.pathname)) {
+      if (!["/api/view", "/api/graph", "/api/search", "/api/note"].includes(url.pathname)) {
         return json({ error: "Page not found." }, 404);
       }
 
@@ -224,19 +230,23 @@ export function createWorker(assets) {
           return result.conflict ? json(result, 409) : json(result.note);
         }
         if (url.pathname === "/api/note") {
-          const note = await store.readNote(url.searchParams.get("topic"));
-          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("technology-map-note/" + owner));
-          return json({ ...note, draftScope: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("") });
+          return json(await includeDraftScope(await store.readNote(url.searchParams.get("topic")), owner));
         }
         const track = modeValue(url.searchParams.get("mode"));
         if (url.pathname === "/api/search") {
           return json(await store.search(inputText(url.searchParams.get("q") ?? "", "Query", 120, { optional: true }), track));
         }
+        const focus = inputText(url.searchParams.get("focus") ?? ROOT, "Focus ID", 128);
+        if (url.pathname === "/api/view") {
+          const note = url.searchParams.get("note");
+          const view = await store.view(focus, { mode: track, note: note === null ? null : inputText(note, "Note topic ID", 128) });
+          if (view.note) view.note = await includeDraftScope(view.note, owner);
+          return json(view);
+        }
         const levels = Number(url.searchParams.get("levels") ?? 1);
         if (!Number.isSafeInteger(levels) || (levels !== -1 && levels < 1)) {
           throw new MapError("Use -1 for all levels or enter a positive whole number.");
         }
-        const focus = inputText(url.searchParams.get("focus") ?? ROOT, "Focus ID", 128);
         return json(await store.branch(focus, { mode: track, levels }));
       } catch (error) {
         if (error instanceof MapError) return json({ error: error.message }, error.status);
