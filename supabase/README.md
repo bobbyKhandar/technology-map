@@ -2,7 +2,7 @@
 
 The Sites Worker uses ChatGPT sign-in and sends the trusted Site owner ID to server-only Supabase RPCs. Apply [technology-map-notes.sql](technology-map-notes.sql) once to the dedicated Supabase project. The migration grants RPC execution to `service_role`, enables RLS, and blocks direct access for browser roles.
 
-Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` as Sites runtime variables. Store the Supabase secret API key as a secret binding. The browser calls only the Site's same-origin API. The Worker expects the current Supabase secret API key format.
+Set `SUPABASE_URL` as a Sites runtime variable. The hosted Site uses `SUPABASE_BRIDGE_TOKEN` as a secret binding to call the `technology-map-rpc` Edge Function. Deploy that function with the SHA-256 digests of the Site token and its owner ID substituted in the entry point. The function checks both digests and uses the Supabase-provided service credential only for Technology Map RPCs. A server with a current Supabase secret API key can also use `SUPABASE_SECRET_KEY` directly. The browser calls only the Site's same-origin API.
 
 ## Verify locally
 

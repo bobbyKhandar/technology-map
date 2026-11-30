@@ -40,14 +40,17 @@ function resources(value) {
 }
 
 export function createSupabaseRpc(env) {
-  if (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY) throw new Error("Missing Supabase environment variables.");
+  const bridgeToken = env.SUPABASE_BRIDGE_TOKEN;
+  if (!env.SUPABASE_URL || (!bridgeToken && !env.SUPABASE_SECRET_KEY)) throw new Error("Missing Supabase environment variables.");
   const origin = new URL(env.SUPABASE_URL);
   if (origin.protocol !== "https:" || origin.username || origin.password) throw new Error("Invalid Supabase URL.");
   return async (name, args) => {
-    const response = await fetch(new URL("/rest/v1/rpc/" + name, origin), {
+    const path = bridgeToken ? "/functions/v1/technology-map-rpc" : "/rest/v1/rpc/" + name;
+    const auth = bridgeToken ? { Authorization: "Bearer " + bridgeToken } : { apikey: env.SUPABASE_SECRET_KEY };
+    const response = await fetch(new URL(path, origin), {
       method: "POST",
-      headers: { apikey: env.SUPABASE_SECRET_KEY, "Content-Type": "application/json" },
-      body: JSON.stringify(args),
+      headers: { ...auth, "Content-Type": "application/json" },
+      body: JSON.stringify(bridgeToken ? { name, args } : args),
       // Hosted Workers on the current compatibility date reject the "error" mode.
       // A manual redirect is returned as a non-OK response without forwarding credentials.
       redirect: "manual",
