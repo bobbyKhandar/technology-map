@@ -48,7 +48,9 @@ export function createSupabaseRpc(env) {
       method: "POST",
       headers: { apikey: env.SUPABASE_SECRET_KEY, "Content-Type": "application/json" },
       body: JSON.stringify(args),
-      redirect: "error",
+      // Hosted Workers on the current compatibility date reject the "error" mode.
+      // A manual redirect is returned as a non-OK response without forwarding credentials.
+      redirect: "manual",
       signal: AbortSignal.timeout(12000),
     });
     if (!response.ok) throw new Error("Supabase request failed (" + response.status + ") for " + name);

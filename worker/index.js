@@ -1,5 +1,5 @@
 import { ROOT } from "./catalog.js";
-import { MindStore, MapError, inputText, modeValue } from "./mind-store.js";
+import { MindStore, MapError, createSupabaseRpc, inputText, modeValue } from "./mind-store.js";
 
 const VERSION = "2026-07-28";
 
@@ -173,6 +173,18 @@ export function createWorker(assets) {
       if (!noteWrite && request.method !== "GET" && request.method !== "HEAD") {
         const allow = url.pathname === "/api/note" ? "GET, HEAD, PUT" : "GET, HEAD";
         return new Response(null, { status: 405, headers: { Allow: allow } });
+      }
+      if (request.method === "HEAD" && url.pathname === "/api/health") {
+        // Sites service access has no visitor identity. Probe the connection without reading anyone's map.
+        const headers = { "Cache-Control": "no-store" };
+        try {
+          const rpc = env.MAP_RPC ?? createSupabaseRpc(env);
+          await rpc("tm_has_catalog", { p_owner: "" });
+          return new Response(null, { status: 204, headers });
+        } catch (error) {
+          console.error("Technology Map database probe failed: " + error.name);
+          return new Response(null, { status: 503, headers });
+        }
       }
       if (!owner) return json({ error: "Sign in with ChatGPT to access the map." }, 401);
 
